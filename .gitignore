@@ -1,6 +1,8 @@
 # Local build output and caches
 android_tracker/.gradle/
 android_tracker/build/
+android_tracker/**/build/
+firmware/**/build/
 *.apk
 *.bin
 .venv/
