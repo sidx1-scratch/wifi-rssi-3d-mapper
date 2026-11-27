@@ -67,6 +67,9 @@ class UdpReceiver:
             except (socket.timeout, OSError): continue
             try: packet = decode_packet(raw)
             except (ValueError, UnicodeError): continue
+            # ESP uptime timestamps are useful for ordering but are not Unix
+            # time; retain the PC receive time for CSV timestamps.
+            packet["_received_ms"] = int(time.time() * 1000)
             if packet["type"] == "POSITION_UPDATE":
                 xyz = tuple(packet.get("xyz", ()))
                 with self.lock:
@@ -223,7 +226,7 @@ class WiFiMapperApp:
             except (KeyError, TypeError, ValueError): continue
         self.reader.device_id = packet["device_id"]
         self.reader.mode = mode
-        self.reader.add_scan(rows, position, packet["ts_ms"] / 1000.0, source)
+        self.reader.add_scan(rows, position, packet.get("_received_ms", int(time.time() * 1000)) / 1000.0, source)
     def _grid(self):
         try: self.grid = WaypointGrid(*(self.grid_vars[key].get() for key in ("width", "length", "height", "spacing"))); self.confirmed_events.clear(); self._guide(); self.status_var.set(f"Generated {len(self.grid.waypoints)} waypoints")
         except ValueError as exc: messagebox.showerror("Grid Error", str(exc))
