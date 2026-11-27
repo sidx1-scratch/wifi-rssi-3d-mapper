@@ -138,11 +138,10 @@ appended only when non-USB device identity is present.
 
 Known limitations: firmware compilation requires the matching Arduino board
 cores; this environment has not flashed physical hardware. The Android project
-requires Android Studio/SDK/Gradle and has not been validated on a physical
-ARCore device here. The desktop currently receives ESP wireless status but
-does not yet merge wireless AP rows into the live plot or send acknowledged
-guidance packets back to Android. These limitations are intentionally not
-described as completed features.
+has not been validated on a physical ARCore device here. Wireless stationary
+devices must be configured with a fixed position before their packets are
+accepted. Important waypoint acknowledgements and full phone-side survey-state
+recovery remain future hardening work.
 
 
 ## ✨ Features

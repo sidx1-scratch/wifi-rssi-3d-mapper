@@ -91,8 +91,9 @@ class UdpReceiver:
 
 class SerialReader:
     """Legacy SCAN_BEGIN/AP/SCAN_END parser with source metadata."""
-    def __init__(self, port, baud=115200, device_id="USB-ESP", mode="mobile"):
+    def __init__(self, port, baud=115200, device_id="USB-ESP", mode="mobile", fixed_position=None):
         self.ser, self.device_id, self.mode = serial.Serial(port, baud, timeout=1), device_id, mode
+        self.fixed_position = tuple(fixed_position) if valid_position(fixed_position) else None
         self.lock, self.stop_event = threading.Lock(), threading.Event()
         self.measurements, self.current_position = defaultdict(list), None
         self.selected_ap, self.on_scan = None, None
@@ -105,6 +106,10 @@ class SerialReader:
         except Exception: pass
     def set_position(self, x, y, z):
         with self.lock: self.current_position = (x, y, z)
+    def configure(self, device_id, mode, fixed_position=None):
+        with self.lock:
+            self.device_id, self.mode = device_id, mode
+            self.fixed_position = tuple(fixed_position) if valid_position(fixed_position) else None
     def get_snapshot(self):
         with self.lock: return {key: list(value) for key, value in self.measurements.items()}
     def add_scan(self, rows, position, stamp=None, source="serial"):
@@ -122,7 +127,8 @@ class SerialReader:
                 if not raw: continue
                 fields = raw.decode("utf-8", errors="ignore").strip().split(",")
                 if fields[0] == "SCAN_BEGIN":
-                    with self.lock: position = self.current_position
+                    with self.lock:
+                        position = self.fixed_position if self.mode == "stationary" else self.current_position
                     rows = []
                 elif fields[0] == "AP" and len(fields) == 4:
                     try: rows.append((fields[1].upper(), int(fields[2]), int(fields[3])))
@@ -136,7 +142,10 @@ class SerialReader:
 
 def save_csv(snapshot, path="wifi_map.csv"):
     rows = [row for values in snapshot.values() for row in values]; p = Path(path)
-    extended = any(row.get("device_id") not in (None, "USB-ESP") for row in rows)
+    extended = any(row.get("device_id") not in (None, "USB-ESP") or
+                   row.get("mode") == "stationary" or
+                   row.get("position_source") not in (None, "serial", "manual")
+                   for row in rows)
     fields = ["bssid", "x_m", "y_m", "z_m", "channel", "rssi_dbm", "unix_time"]
     if extended: fields += ["device_id", "device_mode", "position_source"]
     with p.open("w", newline="", encoding="utf-8") as handle:
@@ -152,6 +161,7 @@ class WiFiMapperApp:
     MARKERS = ["o", "^", "s", "D", "v", "P", "X", "*", "<", ">"]
     def __init__(self):
         self.reader = self.udp = None; self.position = None; self.grid = None; self.target = None
+        self.wireless_measurements = defaultdict(list); self.device_configs = {}
         self.survey_state, self.confirmed_events = "Idle", set(); self.mode = tk.StringVar(value="Manual Mode")
         self.root = tk.Tk(); self.root.title("Wi-Fi RSSI 3D Mapper"); self.root.minsize(1050, 720); self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._build_ui(); self.animation_id = None
@@ -162,6 +172,11 @@ class WiFiMapperApp:
         combo = ttk.Combobox(top, textvariable=self.mode, state="readonly", width=24, values=["Manual Mode", "Mode 1: Automatic Survey"]); combo.pack(side=tk.LEFT, padx=4); combo.bind("<<ComboboxSelected>>", self._mode_changed)
         ttk.Label(top, text="Serial Port:").pack(side=tk.LEFT, padx=(12, 0)); self.port_var = tk.StringVar(); self.port_combo = ttk.Combobox(top, textvariable=self.port_var, width=18, state="readonly"); self.port_combo.pack(side=tk.LEFT, padx=4); ttk.Button(top, text="⟳", width=3, command=self._refresh_ports).pack(side=tk.LEFT)
         ttk.Label(top, text="Baud:").pack(side=tk.LEFT, padx=(10, 0)); self.baud_var = tk.StringVar(value="115200"); ttk.Entry(top, textvariable=self.baud_var, width=8).pack(side=tk.LEFT, padx=4); self.connect_btn = ttk.Button(top, text="Connect", command=self._toggle_connect); self.connect_btn.pack(side=tk.LEFT, padx=8)
+        config = ttk.LabelFrame(self.root, text="Scanner configuration", padding=6); config.pack(fill=tk.X, padx=8); self.scanner_vars = {"id": tk.StringVar(value="USB-ESP"), "mode": tk.StringVar(value="mobile"), "x": tk.StringVar(value="0"), "y": tk.StringVar(value="0"), "z": tk.StringVar(value="0")}
+        ttk.Label(config, text="Device ID").pack(side=tk.LEFT); ttk.Entry(config, textvariable=self.scanner_vars["id"], width=14).pack(side=tk.LEFT, padx=3); ttk.Label(config, text="Mode").pack(side=tk.LEFT); ttk.Combobox(config, textvariable=self.scanner_vars["mode"], values=["mobile", "stationary"], state="readonly", width=11).pack(side=tk.LEFT, padx=3)
+        for label, key in (("Fixed X", "x"), ("Y", "y"), ("Z", "z")):
+            ttk.Label(config, text=label).pack(side=tk.LEFT); ttk.Entry(config, textvariable=self.scanner_vars[key], width=6).pack(side=tk.LEFT, padx=2)
+        ttk.Button(config, text="Apply scanner config", command=self._apply_scanner_config).pack(side=tk.LEFT, padx=6)
         pos = ttk.LabelFrame(self.root, text="Position (metres)", padding=8); pos.pack(fill=tk.X, padx=8, pady=4); self.coords = []
         for label, attr in (("X:", "x_var"), ("Y:", "y_var"), ("Z:", "z_var")):
             ttk.Label(pos, text=label).pack(side=tk.LEFT); var = tk.StringVar(value="0.0"); setattr(self, attr, var); entry = ttk.Entry(pos, textvariable=var, width=8); entry.pack(side=tk.LEFT, padx=(2, 10)); self.coords.append(entry)
@@ -186,13 +201,25 @@ class WiFiMapperApp:
         ports = detect_serial_ports(); self.port_combo["values"] = ports or ["(none)"]; best = guess_best_port(); self.port_var.set(best if best in ports else (ports[0] if ports else "(none)"))
     def _toggle_connect(self): self._disconnect() if self.reader else self._connect()
     def _connect(self):
-        try: self.reader = SerialReader(self.port_var.get(), int(self.baud_var.get()))
+        try:
+            fixed = self._fixed_position()
+            self.reader = SerialReader(self.port_var.get(), int(self.baud_var.get()), self.scanner_vars["id"].get().strip() or "USB-ESP", self.scanner_vars["mode"].get(), fixed)
         except (ValueError, serial.SerialException) as exc: return messagebox.showerror("Serial Error", str(exc))
         self.reader.on_scan = lambda count, position: self.root.after(0, lambda: self.status_var.set(f"Scan: {count} APs at {position}")); self.reader.start(); self.connect_btn.configure(text="Disconnect"); self._update_plot()
     def _disconnect(self):
         if self.reader: self.reader.stop(); self.reader = None
         self.connect_btn.configure(text="Connect")
         if self.animation_id: self.root.after_cancel(self.animation_id); self.animation_id = None
+    def _fixed_position(self):
+        try: return tuple(float(self.scanner_vars[key].get()) for key in ("x", "y", "z"))
+        except ValueError: raise ValueError("Fixed scanner X, Y, Z must be numbers")
+    def _apply_scanner_config(self):
+        try: fixed = self._fixed_position()
+        except ValueError as exc: return messagebox.showerror("Scanner Error", str(exc))
+        device_id = self.scanner_vars["id"].get().strip() or "ESP"; mode = self.scanner_vars["mode"].get()
+        self.device_configs[device_id] = {"mode": mode, "position": fixed}
+        if self.reader: self.reader.configure(device_id, mode, fixed)
+        self.status_var.set(f"Configured {device_id} as {mode}" + (f" at {fixed}" if mode == "stationary" else ""))
     def _packet(self, packet, address):
         if packet["type"] == "POSITION_UPDATE" and valid_position(packet.get("xyz")):
             self.position = tuple(packet["xyz"]); [var.set(f"{value:.3f}") for var, value in zip((self.x_var, self.y_var, self.z_var), self.position)]
@@ -203,6 +230,7 @@ class WiFiMapperApp:
             labels = [f"{key}: {'Connected' if time.time()-value.get('last_seen', 0)<5 else 'Disconnected'}" for key, value in devices.items()]
             self.device_var.set("ESP scanners: " + (", ".join(labels) or "none") + f" | Android: {address[0]}:{address[1]}")
         self._guide()
+        if self.animation_id is None: self._update_plot()
 
     def _wireless_scan(self, packet):
         """Store a wireless scan only at a valid mobile position or fixed station.
@@ -211,9 +239,11 @@ class WiFiMapperApp:
         its timestamp is no older than the 500 ms association window. A
         stationary packet must carry its configured fixed position.
         """
-        if not self.reader or not isinstance(packet.get("aps"), list): return
-        mode = packet.get("mode", "mobile")
-        position = tuple(packet.get("position", ())) if mode == "stationary" else None
+        if not isinstance(packet.get("aps"), list): return
+        device_id = packet["device_id"]; configured = self.device_configs.get(device_id, {})
+        mode = configured.get("mode", packet.get("mode", "mobile"))
+        position = configured.get("position") if mode == "stationary" else None
+        if position is None and mode == "stationary": position = tuple(packet.get("position", ()))
         source = "stationary-fixed" if mode == "stationary" else "android-live"
         if position is None:
             with self.udp.lock:
@@ -224,9 +254,10 @@ class WiFiMapperApp:
         for ap in packet["aps"]:
             try: rows.append((str(ap["bssid"]).upper(), int(ap["channel"]), int(ap["rssi"])))
             except (KeyError, TypeError, ValueError): continue
-        self.reader.device_id = packet["device_id"]
-        self.reader.mode = mode
-        self.reader.add_scan(rows, position, packet.get("_received_ms", int(time.time() * 1000)) / 1000.0, source)
+        if not valid_position(position): return
+        stamp = packet.get("_received_ms", int(time.time() * 1000)) / 1000.0
+        for bssid, channel, rssi in rows:
+            self.wireless_measurements[bssid].append({"bssid": bssid, "x": position[0], "y": position[1], "z": position[2], "channel": channel, "rssi": rssi, "timestamp": stamp, "device_id": device_id, "mode": mode, "position_source": source})
     def _grid(self):
         try: self.grid = WaypointGrid(*(self.grid_vars[key].get() for key in ("width", "length", "height", "spacing"))); self.confirmed_events.clear(); self._guide(); self.status_var.set(f"Generated {len(self.grid.waypoints)} waypoints")
         except ValueError as exc: messagebox.showerror("Grid Error", str(exc))
@@ -251,24 +282,43 @@ class WiFiMapperApp:
     def _confirm(self, packet):
         if self.survey_state != "Running" or not self.target or packet.get("waypoint_id") != self.target["id"] or not fresh(packet): return
         if packet.get("event_id") in self.confirmed_events: return
-        self.confirmed_events.add(packet.get("event_id")); self.grid.mark(self.target["id"]); self.status_var.set(f"Confirmed {self.target['id']}"); self._guide()
+        self.confirmed_events.add(packet.get("event_id"));
+        if self.reader and self.reader.mode != "stationary": self.reader.set_position(*tuple(packet["xyz"]))
+        self.grid.mark(self.target["id"]); self.status_var.set(f"Confirmed {self.target['id']}"); self._guide()
     def _mark(self):
         if self.mode.get().startswith("Mode 1"): return self.status_var.set("Use Mark / Confirm on Android; live positions never confirm waypoints")
         if not self.reader: return messagebox.showinfo("Info", "Connect to a serial port first.")
         try: position = tuple(float(var.get()) for var in (self.x_var, self.y_var, self.z_var))
         except ValueError: return messagebox.showerror("Error", "X, Y, Z must be numbers.")
-        self.reader.set_position(*position); self.status_var.set(f"Position set to {position} m")
+        if self.reader.mode != "stationary": self.reader.set_position(*position)
+        self.status_var.set(f"Position set to {position} m")
     def _save(self):
-        if not self.reader: return messagebox.showinfo("Info", "No data to save.")
+        if not self.reader and not self.wireless_measurements: return messagebox.showinfo("Info", "No data to save.")
         path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="wifi_map.csv")
-        if path: self.status_var.set(f"Saved → {save_csv(self.reader.get_snapshot(), path)}")
+        if path:
+            combined = defaultdict(list)
+            if self.reader:
+                for bssid, rows in self.reader.get_snapshot().items(): combined[bssid].extend(rows)
+            for bssid, rows in self.wireless_measurements.items(): combined[bssid].extend(rows)
+            self.status_var.set(f"Saved → {save_csv(combined, path)}")
     def _filter(self, _event=None):
         if self.reader: self.reader.selected_ap = None if self.ap_var.get() == "ALL" else self.ap_var.get()
     def _update_plot(self):
-        if not self.reader: return
-        snapshot = self.reader.get_snapshot(); active = self.reader.selected_ap; self.ap_combo["values"] = ["ALL"] + sorted(snapshot); snapshot = {active: snapshot.get(active, [])} if active else snapshot; self.ax.clear(); total = 0
-        for index, (bssid, rows) in enumerate(sorted(snapshot.items())):
-            if rows: self.ax.scatter([r["x"] for r in rows], [r["y"] for r in rows], [r["z"] for r in rows], c=[r["rssi"] for r in rows], cmap="turbo", norm=self.norm, s=55, marker=self.MARKERS[index % len(self.MARKERS)], label=bssid); total += len(rows)
+        if not self.reader and not self.wireless_measurements: return
+        snapshot = defaultdict(list)
+        if self.reader:
+            for bssid, rows in self.reader.get_snapshot().items(): snapshot[bssid].extend(rows)
+            active = self.reader.selected_ap
+        else: active = None
+        for bssid, rows in self.wireless_measurements.items(): snapshot[bssid].extend(rows)
+        self.ap_combo["values"] = ["ALL"] + sorted(snapshot); snapshot = {active: snapshot.get(active, [])} if active else snapshot; self.ax.clear(); total = 0
+        groups = []
+        for bssid, rows in sorted(snapshot.items()):
+            by_device = defaultdict(list)
+            for row in rows: by_device[row.get("device_id", "USB-ESP")].append(row)
+            for device_id, device_rows in sorted(by_device.items()): groups.append((device_id, bssid, device_rows))
+        for index, (device_id, bssid, rows) in enumerate(groups):
+            if rows: self.ax.scatter([r["x"] for r in rows], [r["y"] for r in rows], [r["z"] for r in rows], c=[r["rssi"] for r in rows], cmap="turbo", norm=self.norm, s=55, marker=self.MARKERS[index % len(self.MARKERS)], label=f"{device_id}:{bssid}"); total += len(rows)
         if self.grid:
             for visited, color, marker in ((False, "gray", "o"), (True, "green", "o")):
                 points = [item["position"] for item in self.grid.waypoints if item["visited"] == visited]
