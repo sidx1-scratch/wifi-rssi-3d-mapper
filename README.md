@@ -78,11 +78,11 @@ production release. The app sends
 when Mark / Confirm Position is pressed. Reset Origin sets the local origin;
 ARCore visual-inertial tracking can drift and may become limited or paused.
 
-The Android project contains the native Kotlin UDP/protocol boundary and
-ARCore session lifecycle. Android Studio is required to build it; no WebView
-is used. The current companion is a field-testable protocol client, while
-full AR camera rendering and computer-to-phone guidance acknowledgement are
-identified as known limitations below.
+The Android project contains the native Kotlin UDP/protocol boundary, ARCore
+session lifecycle, camera preview, tracking-state checks, origin reset, and
+coordinate conversion. Android Studio or the documented command-line Gradle
+toolchain can build it; no WebView is used. The debug APK remains under testing
+and has not been validated on physical ARCore hardware in this environment.
 
 ## Configuration and Migration
 
