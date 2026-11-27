@@ -1,26 +1,7 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
+# Local build output and caches
+android_tracker/.gradle/
+android_tracker/build/
+*.apk
+*.bin
 .venv/
-venv/
-env/
-*.egg-info/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Data (keep sample, ignore large local files)
-# wifi_map.csv is included as sample data
-
-# Build artifacts
-dist/
-build/
+__pycache__/
