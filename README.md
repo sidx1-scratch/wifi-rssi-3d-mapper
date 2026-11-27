@@ -383,17 +383,19 @@ If you have a compiled `.bin` (or merged binary from Arduino IDE / PlatformIO), 
 2. Click **Connect** and pick your board's serial port.
 3. Select your `.bin` file (`0x0` for ESP8266, `0x10000` for ESP32 app binary or `0x0` for a merged binary) and click **Program**.
 
-### One-click project flasher
+### Official ESP Tool Web buttons
 
-The project also includes a [Wi-Fi RSSI Mapper web flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/) with buttons that download the matching release binary automatically:
+These buttons open Espressif's hosted [ESP Tool Web](https://espressif.github.io/esptool-js/):
 
-- [Flash ESP8266](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/#esp8266)
-- [Flash ESP32](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/#esp32)
+- [Open ESP Tool Web for ESP8266](https://espressif.github.io/esptool-js/) · [Download ESP8266 binary](https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/v1.1.0/esp8266_scanner.bin)
+- [Open ESP Tool Web for ESP32](https://espressif.github.io/esptool-js/) · [Download ESP32 merged binary](https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/v1.1.0/esp32_scanner-merged.bin)
 
-Use Chrome or Edge over HTTPS. The page preloads the selected release file, but
-the browser will still require you to choose the USB serial port and approve
-the connection. This is a browser security requirement; a webpage cannot
-silently access a USB device or bypass the file/port confirmation dialog.
+The official hosted tool does not accept a firmware-file URL, so GitHub cannot
+automatically inject a Release asset into its file picker. Download the matching
+binary first, open the tool, choose the file, and use flash address `0x00000`
+for both listed binaries. Chrome or Edge and a user-approved USB serial port are
+required. The repository's optional [preloading project flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/)
+can fetch the release asset inside the page before you approve the port.
 
 ---
 
