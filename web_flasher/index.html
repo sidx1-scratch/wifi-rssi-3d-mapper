@@ -27,15 +27,25 @@
       esp32: { name: "ESP32", file: "esp32_scanner-merged.bin", address: 0x00000 },
     };
     const status = document.querySelector("#status");
+    const cached = new Map();
     const log = message => { status.textContent += `\n${message}`; };
 
-    async function flash(target) {
+    async function loadFirmware(target) {
       const image = images[target];
-      status.textContent = `Downloading ${image.name} firmware...`;
+      if (cached.has(target)) return cached.get(target);
+      status.textContent = `Preloading ${image.name} firmware...`;
       const response = await fetch(release + image.file, { cache: "no-store" });
       if (!response.ok) throw new Error(`Firmware download failed: HTTP ${response.status}`);
       const data = new Uint8Array(await response.arrayBuffer());
-      log(`Downloaded ${data.byteLength.toLocaleString()} bytes.`);
+      cached.set(target, data);
+      status.textContent = `${image.name} firmware preloaded (${data.byteLength.toLocaleString()} bytes). Click Flash when the board is connected.`;
+      return data;
+    }
+
+    async function flash(target) {
+      const image = images[target];
+      const data = await loadFirmware(target);
+      log(`Loaded ${data.byteLength.toLocaleString()} preloaded bytes.`);
       if (!("serial" in navigator)) throw new Error("Web Serial is unavailable. Use Chrome or Edge over HTTPS.");
       const port = await navigator.serial.requestPort();
       const transport = new Transport(port, true);
@@ -57,8 +67,10 @@
     }
 
     document.querySelectorAll("button[data-target]").forEach(button => button.addEventListener("click", async () => {
-      try { await flash(button.dataset.target); } catch (error) { log(`ERROR: ${error.message || error}`); }
+      try { location.hash = button.dataset.target; await flash(button.dataset.target); } catch (error) { log(`ERROR: ${error.message || error}`); }
     }));
+    const initialTarget = location.hash.slice(1);
+    if (images[initialTarget]) loadFirmware(initialTarget).catch(error => log(`ERROR: ${error.message || error}`));
   </script>
 </body>
 </html>
