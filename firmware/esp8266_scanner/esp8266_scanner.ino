@@ -60,9 +60,9 @@ void loop() {
     // Synchronous passive scan.
     int16_t found;
     if (SINGLE_CHANNEL_SCAN) {
-      found = WiFi.scanNetworks(false, false, true, SCAN_CHANNEL);
+      found = WiFi.scanNetworks(false, false, SCAN_CHANNEL);
     } else {
-      found = WiFi.scanNetworks(false, false, true);
+      found = WiFi.scanNetworks(false, false, 0);
     }
 
     if (ENABLE_WIFI && WiFi.status() == WL_CONNECTED) {
