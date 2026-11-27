@@ -56,11 +56,31 @@ wifi-rssi-3d-mapper/
 - **An ESP8266 or ESP32 board** flashed with the included firmware
 - A USB cable to connect the board to your computer
 
-### 1. Install Python dependencies
+### 1. Clone the repo, create a virtual environment, and install dependencies
+
+```bash
+git clone https://github.com/sidx1-scratch/wifi-rssi-3d-mapper.git
+cd wifi-rssi-3d-mapper
+
+# Create a virtual environment
+python3 -m venv .venv        # Windows: python -m venv .venv
+```
+
+Activate the virtual environment for your OS:
+
+| OS / Shell | Command |
+|---|---|
+| **Linux / macOS** (`bash`/`zsh`) | `source .venv/bin/activate` |
+| **Windows** (PowerShell) | `.venv\Scripts\Activate.ps1` |
+| **Windows** (Command Prompt) | `.venv\Scripts\activate.bat` |
+
+Then install the Python packages:
 
 ```bash
 pip install -r requirements.txt
 ```
+
+> **Linux note:** If `tkinter` is missing on Debian/Ubuntu, install it with `sudo apt install python3-tk`. (macOS and Windows Python installers include Tkinter by default.)
 
 ### 2. Flash the firmware
 
