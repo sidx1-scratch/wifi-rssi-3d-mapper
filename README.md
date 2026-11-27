@@ -71,7 +71,9 @@ protocol.
 
 Open `android_tracker/` in Android Studio, install SDK 35 and the ARCore
 dependency, and install on an ARCore-capable phone. Enter the computer's LAN IP
-and UDP port 5005, grant camera permission, and press Connect. The app sends
+and UDP port 5005, grant camera permission, and press Connect. The APK in the
+v1.1.0 release is a debug build still undergoing testing; do not treat it as a
+production release. The app sends
 `POSITION_UPDATE` continuously when connected and sends `WAYPOINT_MARK` only
 when Mark / Confirm Position is pressed. Reset Origin sets the local origin;
 ARCore visual-inertial tracking can drift and may become limited or paused.
@@ -90,6 +92,38 @@ dimensions and spacing, generate the grid, then Start. The phone and PC must
 be on the same LAN. Existing configuration files are not rewritten. Firmware
 wireless mode is opt-in by changing the clearly marked constants in the sketch;
 USB output remains the default.
+
+### Configure ESP Wi-Fi mode
+
+USB serial is enabled by default. To use wireless scan packets, open the
+matching sketch under `firmware/` and edit only the configuration constants near
+the top of the file:
+
+```cpp
+static const bool ENABLE_WIFI = true;
+static const bool SINGLE_CHANNEL_SCAN = false;
+static const uint8_t SCAN_CHANNEL = 1;
+static const char WIFI_SSID[] = "your-network-name";
+static const char WIFI_PASSWORD[] = "your-network-password";
+static const char DEVICE_ID[] = "ESP32-01";       // unique per scanner
+static const char DESTINATION_PC[] = "192.168.1.50"; // computer LAN IP
+static const uint16_t DESTINATION_PORT = 5005;
+```
+
+Use the equivalent ESP8266 sketch constants when configuring an ESP8266. Set a
+different `DEVICE_ID` for every scanner. `DESTINATION_PC` must be the computer
+running `wifi_scanner.py`, and UDP port `5005` must be allowed through the
+computer firewall. Flash the sketch while the board is connected by USB, then
+power the board from a USB battery bank or other stable 5 V source. Wireless
+mode does not require the USB cable to remain connected after flashing.
+
+The configured Wi-Fi network must be reachable by the ESP and the computer;
+guest networks with client isolation may prevent packets from arriving. The
+ESP sends scan data to the computer; it does not require direct communication
+with the Android phone. Do not commit real SSIDs or passwords to the
+repository. For faster experimental scans, set `SINGLE_CHANNEL_SCAN` to
+`true` and choose `SCAN_CHANNEL`, but scan speed depends on the board and
+driver. The default full-scan behavior remains the compatibility path.
 
 ## Change Log
 
