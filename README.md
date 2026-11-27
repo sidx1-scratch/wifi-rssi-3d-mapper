@@ -66,7 +66,11 @@ pip install -r requirements.txt
 
 See [Flashing the ESP Firmware](#-flashing-the-esp-firmware) below.
 
-### 3. Run the app
+### 3. Plug in your flashed ESP board
+
+Connect your ESP8266 or ESP32 **with the flashed firmware** to your computer using a **data-capable** USB cable **before** launching the app. The board must be plugged in so the app can auto-detect its serial port.
+
+### 4. Run the app
 
 ```bash
 python wifi_scanner.py
@@ -112,68 +116,149 @@ The output includes:
 
 ## 🔧 Flashing the ESP Firmware
 
-Both sketches use the **Arduino IDE** (or **PlatformIO**).
+Choose whichever tool you prefer below. All methods work for both **ESP8266 (NodeMCU 1.0 ESP-12E)** and **ESP32**.
 
-### Option A — Arduino IDE
+> **Note:** Make sure you use a **USB data cable** (not a charge-only cable) and plug the board into your computer before flashing.
 
-1. **Install the Arduino IDE** from [arduino.cc](https://www.arduino.cc/en/software)
+---
 
-2. **Add the board package:**
+### Option A — Arduino IDE (GUI, easiest for beginners)
 
-   | Board | Board Manager URL |
-   |---|---|
-   | ESP8266 | `https://arduino.esp8266.com/stable/package_esp8266com_index.json` |
-   | ESP32 | `https://espressif.github.io/arduino-esp32/package_esp32_index.json` |
-
-   Go to **File → Preferences → Additional Board Manager URLs**, paste the URL, then open **Tools → Board → Boards Manager** and install the package.
-
-3. **Select your board:**
-
-   | Board | Arduino IDE setting |
-   |---|---|
-   | NodeMCU 1.0 (ESP-12E) | **Tools → Board → ESP8266 Boards → NodeMCU 1.0 (ESP-12E Module)** |
-   | ESP32 Dev Module | **Tools → Board → ESP32 Arduino → ESP32 Dev Module** |
-
-4. **Open the sketch:**
+1. **Install the Arduino IDE** from [arduino.cc](https://www.arduino.cc/en/software).
+2. **Add the board package URLs** in **File → Preferences → Additional Boards Manager URLs** (separate multiple URLs with a comma or put each on a new line):
+   - **ESP8266:** `https://arduino.esp8266.com/stable/package_esp8266com_index.json`
+   - **ESP32:** `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
+3. **Install the board core** via **Tools → Board → Boards Manager**:
+   - Search `esp8266` and install **esp8266 by ESP8266 Community**
+   - Search `esp32` and install **esp32 by Espressif Systems**
+4. **Open the sketch** for your board:
    - ESP8266: `firmware/esp8266_scanner/esp8266_scanner.ino`
    - ESP32: `firmware/esp32_scanner/esp32_scanner.ino`
+5. **Select your board and port:**
 
-5. **Select the port:**
-   - **Tools → Port** → pick the port that appeared when you plugged in the board
+   | Board | Tools → Board | Recommended Upload Speed |
+   |---|---|---|
+   | **NodeMCU 1.0 (ESP-12E)** | **ESP8266 Boards → NodeMCU 1.0 (ESP-12E Module)** | `115200` |
+   | **ESP32 Dev Module** | **ESP32 Arduino → ESP32 Dev Module** | `921600` (or `115200` if unstable) |
 
-6. **Upload:** Click the **→ Upload** button
+   Then go to **Tools → Port** and select the port for your board.
+6. **Upload:** Click **→ Upload**. (On some ESP32 boards, hold the **BOOT** button while `Connecting...` appears, then release.)
 
-7. **Verify:** Open **Tools → Serial Monitor** at **115200 baud**. You should see:
-   ```
-   READY,ESP8266_WIFI_SCANNER
-   SCAN_BEGIN,1234,5
-   AP,AA:BB:CC:DD:EE:FF,6,-65
-   ...
-   SCAN_END
-   ```
+---
 
-### Option B — PlatformIO (CLI)
+### Option B — Arduino CLI (Terminal)
+
+1. Install [`arduino-cli`](https://arduino.github.io/arduino-cli/latest/installation/).
+2. Run the commands for your board (replace `<PORT>` with your serial port, e.g. `/dev/ttyUSB0`, `/dev/cu.usbserial-0001`, or `COM3`):
 
 ```bash
-# ESP8266
-cd firmware/esp8266_scanner
-pio init --board nodemcuv2
-pio run --target upload
+# ── ESP8266 (NodeMCU 1.0 ESP-12E) ─────────────────────────────
+arduino-cli config init
+arduino-cli config add board_manager.additional_urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+arduino-cli core update-index
+arduino-cli core install esp8266:esp8266
 
-# ESP32
-cd firmware/esp32_scanner
-pio init --board esp32dev
+arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 firmware/esp8266_scanner
+arduino-cli upload -p <PORT> --fqbn esp8266:esp8266:nodemcuv2 firmware/esp8266_scanner
+```
+
+```bash
+# ── ESP32 (ESP32 Dev Module) ──────────────────────────────────
+arduino-cli config init
+arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core update-index
+arduino-cli core install esp32:esp32
+
+arduino-cli compile --fqbn esp32:esp32:esp32 firmware/esp32_scanner
+arduino-cli upload -p <PORT> --fqbn esp32:esp32:esp32 firmware/esp32_scanner
+```
+
+---
+
+### Option C — PlatformIO (VS Code Extension or CLI)
+
+PlatformIO expects source files in a `src/` folder (or a `src_dir` setting in `platformio.ini`).
+
+#### Using PlatformIO CLI
+
+```bash
+# ── ESP8266 (NodeMCU 1.0 ESP-12E) ─────────────────────────────
+mkdir -p /tmp/pio_esp8266/src
+cp firmware/esp8266_scanner/esp8266_scanner.ino /tmp/pio_esp8266/src/main.cpp
+cd /tmp/pio_esp8266
+pio project init --board nodemcuv2
 pio run --target upload
 ```
+
+```bash
+# ── ESP32 (ESP32 Dev Module) ──────────────────────────────────
+mkdir -p /tmp/pio_esp32/src
+cp firmware/esp32_scanner/esp32_scanner.ino /tmp/pio_esp32/src/main.cpp
+cd /tmp/pio_esp32
+pio project init --board esp32dev
+pio run --target upload
+```
+
+> **Windows (PowerShell):** Use `mkdir`, `copy`, and `$env:TEMP` instead of `/tmp`.
+
+#### Using PlatformIO in VS Code
+1. Install the **PlatformIO IDE** extension in VS Code.
+2. Create a **New Project** and choose **NodeMCU 1.0 (ESP-12E Module)** (`nodemcuv2`) or **Espressif ESP32 Dev Module** (`esp32dev`) with the **Arduino** framework.
+3. Replace `src/main.cpp` with the contents of `firmware/esp8266_scanner/esp8266_scanner.ino` (for ESP8266) or `firmware/esp32_scanner/esp32_scanner.ino` (for ESP32) and add `#include <Arduino.h>` at the top of `src/main.cpp`.
+4. Click **PlatformIO: Upload** (`→`) in the bottom status bar.
+
+---
+
+### Option D — `esptool.py` (Flashing compiled `.bin` files directly)
+
+If you exported a compiled `.bin` (e.g., via **Sketch → Export Compiled Binary** in Arduino IDE or `arduino-cli compile -e`):
+
+```bash
+pip install esptool
+```
+
+```bash
+# ── ESP8266 (NodeMCU 1.0 ESP-12E) ─────────────────────────────
+esptool.py --chip esp8266 --port <PORT> --baud 115200 write_flash 0x00000 firmware.bin
+
+# ── ESP32 (full merged binary or bootloader + partitions + app)
+esptool.py --chip esp32 --port <PORT> --baud 460800 write_flash -z 0x10000 firmware.bin
+```
+
+---
+
+### Option E — Browser / Web Flasher (No IDE needed for `.bin`)
+
+If you have a compiled `.bin` (or merged binary from Arduino IDE / PlatformIO), you can flash straight from Chrome or Edge using **[Adafruit ESPTool](https://adafruit.github.io/Adafruit_WebSerial_ESPTool/)** or **[ESP Tool Web](https://espressif.github.io/esptool-js/)**:
+1. Open the web flasher in Chrome or Microsoft Edge (WebSerial required).
+2. Click **Connect** and pick your board's serial port.
+3. Select your `.bin` file (`0x0` for ESP8266, `0x10000` for ESP32 app binary or `0x0` for a merged binary) and click **Program**.
+
+---
+
+### Verify the Firmware Worked
+
+Open any serial monitor (Arduino IDE Serial Monitor, `pio device monitor -b 115200`, or `screen <PORT> 115200`) at **115200 baud**. You should see:
+```
+READY,ESP8266_WIFI_SCANNER
+SCAN_BEGIN,1234,5
+AP,AA:BB:CC:DD:EE:FF,6,-65
+...
+SCAN_END
+```
+*(On ESP32 the first line will say `READY,ESP32_WIFI_SCANNER`.)*
+
+Once verified, **close the Serial Monitor** (so it doesn't lock the port), keep the board plugged into your computer, and launch `python wifi_scanner.py`.
 
 ### Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| Port not showing up | Install the USB-serial driver: **CP2102** → [silabs.com](https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers), **CH340** → [wch-ic.com](http://www.wch-ic.com/downloads/CH341SER_ZIP.html) |
-| Upload fails on Linux | Add yourself to the `dialout` group: `sudo usermod -aG dialout $USER` then log out/in |
-| Upload fails on macOS | Allow the driver in **System Preferences → Security & Privacy** |
-| "Access denied" on Windows | Close any other Serial Monitor / PuTTY using the same COM port |
+| Port not showing up | Try a different USB cable (many are charge-only). Install the USB-serial driver: **CP2102** → [silabs.com](https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers), **CH340** → [wch-ic.com](http://www.wch-ic.com/downloads/CH341SER_ZIP.html) |
+| Upload hangs on `Connecting...` | Hold the **BOOT** (or **FLASH**) button on the board until flashing starts, then release |
+| Upload fails on Linux | Add yourself to the `dialout` group: `sudo usermod -aG dialout $USER` then log out and back in |
+| Upload fails on macOS | Allow the USB-serial driver in **System Settings → Privacy & Security** |
+| "Access denied" on Windows | Close Arduino Serial Monitor, PuTTY, or any other program using the COM port |
 
 ---
 
