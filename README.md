@@ -395,7 +395,8 @@ automatically inject a Release asset into its file picker. Download the matching
 binary first, open the tool, choose the file, and use flash address `0x00000`
 for both listed binaries. Chrome or Edge and a user-approved USB serial port are
 required. The repository's optional [preloading project flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/)
-can fetch the release asset inside the page before you approve the port.
+serves the release assets through the same GitHub Pages origin, so its preload
+path works in Firefox as well as Chromium browsers before you approve the port.
 
 ---
 
