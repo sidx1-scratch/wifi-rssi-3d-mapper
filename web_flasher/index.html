@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Wi-Fi RSSI Mapper ESP Flasher</title>
+  <style>
+    body { font: 16px system-ui,sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    button { font-size: 1rem; padding: .7rem 1rem; margin: .3rem; cursor: pointer; }
+    #status { white-space: pre-wrap; background: #f2f2f2; padding: 1rem; min-height: 3rem; }
+    .warning { color: #8a4100; }
+  </style>
+</head>
+<body>
+  <h1>Wi-Fi RSSI Mapper ESP Flasher</h1>
+  <p>This page downloads the selected release binary automatically. You must still select the USB serial port and approve flashing.</p>
+  <p class="warning">Use Chrome or Edge over HTTPS. Flashing erases/replaces firmware on the selected board.</p>
+  <button data-target="esp8266">Flash ESP8266</button>
+  <button data-target="esp32">Flash ESP32</button>
+  <pre id="status">Choose a board to begin.</pre>
+  <script type="module">
+    import { ESPLoader, Transport } from "https://unpkg.com/esptool-js@0.5.6/bundle.js";
+
+    const release = "https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/v1.1.0/";
+    const images = {
+      esp8266: { name: "ESP8266", file: "esp8266_scanner.bin", address: 0x00000 },
+      esp32: { name: "ESP32", file: "esp32_scanner-merged.bin", address: 0x00000 },
+    };
+    const status = document.querySelector("#status");
+    const log = message => { status.textContent += `\n${message}`; };
+
+    async function flash(target) {
+      const image = images[target];
+      status.textContent = `Downloading ${image.name} firmware...`;
+      const response = await fetch(release + image.file, { cache: "no-store" });
+      if (!response.ok) throw new Error(`Firmware download failed: HTTP ${response.status}`);
+      const data = new Uint8Array(await response.arrayBuffer());
+      log(`Downloaded ${data.byteLength.toLocaleString()} bytes.`);
+      if (!("serial" in navigator)) throw new Error("Web Serial is unavailable. Use Chrome or Edge over HTTPS.");
+      const port = await navigator.serial.requestPort();
+      const transport = new Transport(port, true);
+      const loader = new ESPLoader({
+        transport, baudrate: 115200,
+        terminal: { clean: () => {}, writeLine: log, write: text => status.textContent += text },
+      });
+      const detected = await loader.main();
+      log(`Detected ${detected}. Flashing at 0x${image.address.toString(16)}...`);
+      await loader.writeFlash({
+        fileArray: [{ data, address: image.address }],
+        eraseAll: false,
+        compress: true,
+        reportProgress: (_index, written, total) => { status.textContent = `Flashing ${image.name}: ${Math.round(written * 100 / total)}%`; },
+      });
+      await loader.after("hard_reset");
+      await transport.disconnect();
+      status.textContent = `${image.name} flash complete. You can close this tab.`;
+    }
+
+    document.querySelectorAll("button[data-target]").forEach(button => button.addEventListener("click", async () => {
+      try { await flash(button.dataset.target); } catch (error) { log(`ERROR: ${error.message || error}`); }
+    }));
+  </script>
+</body>
+</html>

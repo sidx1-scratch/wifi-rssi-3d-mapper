@@ -3,6 +3,7 @@ android_tracker/.gradle/
 android_tracker/build/
 android_tracker/**/build/
 firmware/**/build/
+web_flasher/.cache/
 *.apk
 *.bin
 .venv/

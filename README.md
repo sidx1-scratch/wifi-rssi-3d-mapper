@@ -383,6 +383,18 @@ If you have a compiled `.bin` (or merged binary from Arduino IDE / PlatformIO), 
 2. Click **Connect** and pick your board's serial port.
 3. Select your `.bin` file (`0x0` for ESP8266, `0x10000` for ESP32 app binary or `0x0` for a merged binary) and click **Program**.
 
+### One-click project flasher
+
+The project also includes a [Wi-Fi RSSI Mapper web flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/) with buttons that download the matching release binary automatically:
+
+- [Flash ESP8266](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/#esp8266)
+- [Flash ESP32](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/#esp32)
+
+Use Chrome or Edge over HTTPS. The page preloads the selected release file, but
+the browser will still require you to choose the USB serial port and approve
+the connection. This is a browser security requirement; a webpage cannot
+silently access a USB device or bypass the file/port confirmation dialog.
+
 ---
 
 ### Verify the Firmware Worked
