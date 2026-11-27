@@ -12,10 +12,22 @@
 */
 
 #include <WiFi.h>
+#include <WiFiUdp.h>
 
-static const unsigned long SCAN_INTERVAL_MS = 7000;
+// Optional wireless mode. USB serial remains the default and its output is unchanged.
+static const bool ENABLE_WIFI = false;
+static const bool SINGLE_CHANNEL_SCAN = false;
+static const uint8_t SCAN_CHANNEL = 1;
+static const unsigned long SCAN_INTERVAL_MS = 7000; // 150 ms is hardware/driver dependent
+static const char WIFI_SSID[] = "CHANGE_ME";
+static const char WIFI_PASSWORD[] = "CHANGE_ME";
+static const char DEVICE_ID[] = "ESP32-01";
+static const char DESTINATION_PC[] = "192.168.1.100";
+static const uint16_t DESTINATION_PORT = 5005;
 
 unsigned long lastScan = 0;
+unsigned long sequence = 0;
+WiFiUDP udp;
 
 void setup() {
   Serial.begin(115200);
@@ -24,6 +36,13 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   delay(100);
+
+  if (ENABLE_WIFI) {
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    unsigned long started = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - started < 15000) delay(100);
+    if (WiFi.status() == WL_CONNECTED) udp.begin(DESTINATION_PORT);
+  }
 
   // Start the first scan immediately.
   lastScan = millis() - SCAN_INTERVAL_MS;
@@ -38,10 +57,14 @@ void loop() {
     lastScan = now;
 
     // Synchronous scan (all channels, passive).
-    const int found = WiFi.scanNetworks(
-      false,  // synchronous scan
-      false   // exclude hidden networks
-    );
+    int found = SINGLE_CHANNEL_SCAN
+      ? WiFi.scanNetworks(false, false, false, SCAN_CHANNEL)
+      : WiFi.scanNetworks(false, false);
+
+    if (ENABLE_WIFI && WiFi.status() == WL_CONNECTED) {
+      udp.beginPacket(DESTINATION_PC, DESTINATION_PORT);
+      udp.printf("{\"v\":1,\"type\":\"SCAN_DATA\",\"device_id\":\"%s\",\"seq\":%lu,\"ts_ms\":%lu,\"mode\":\"mobile\",\"aps\":[", DEVICE_ID, sequence++, millis());
+    }
 
     Serial.printf("SCAN_BEGIN,%lu,%d\n", millis(), found);
 
@@ -57,10 +80,18 @@ void loop() {
           channel,
           rssi
         );
+        if (ENABLE_WIFI && WiFi.status() == WL_CONNECTED) {
+          if (i > 0) udp.print(",");
+          udp.printf("{\"bssid\":\"%s\",\"channel\":%d,\"rssi\":%d}", bssid.c_str(), channel, rssi);
+        }
       }
     }
 
     Serial.println("SCAN_END");
+    if (ENABLE_WIFI && WiFi.status() == WL_CONNECTED) {
+      udp.println("]}");
+      udp.endPacket();
+    }
 
     WiFi.scanDelete();
   }

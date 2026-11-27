@@ -16,6 +16,101 @@
 
 ---
 
+## Important Changes
+
+This release adds an optional Automatic Survey mode while preserving the
+original USB/manual mapper:
+
+- A Manual Mode / Mode 1 selector and a background, versioned UDP receiver.
+- ARCore companion project in `android_tracker/` with separate live-position
+  and explicit waypoint-confirmation packet types.
+- Computer-generated 3D waypoint grids, movement guidance, progress markers,
+  stale-position rejection (500 ms), and duplicate/out-of-order protection.
+- Device identity and stationary/mobile source metadata for multi-ESP designs.
+- Optional ESP Wi-Fi scan packets; USB serial remains the default.
+
+The computer is authoritative for waypoint selection. A live phone position
+updates the current marker and guidance only; it never completes a waypoint.
+Only a matching, fresh `WAYPOINT_MARK` packet can advance the survey.
+
+## Backward Compatibility
+
+Existing users do not need to change their setup just to continue using the
+original mapper. Manual Mode keeps editable X/Y/Z fields, Mark Position,
+115200-baud USB serial, the existing `SCAN_BEGIN`, `AP,BSSID,CHANNEL,RSSI`, and
+`SCAN_END` parser behavior, and the legacy seven-column CSV header. Existing
+CSV files remain readable by `plot_csv.py`. Android, wireless ESP operation,
+and multiple scanners are optional; no phone or network configuration is
+needed for the original workflow.
+
+The firmware's wireless settings are disabled by default and contain only
+placeholders. Do not commit Wi-Fi passwords or private network details.
+
+## ESP Operating Modes
+
+In **mobile** mode, an ESP travels with the user and the computer associates
+its timestamped scans with the phone's nearby confirmed position. In
+**stationary** mode, configure a fixed XYZ position for that device; its
+readings are recorded at that position and are never paired with the phone's
+moving coordinates. If the ESP stays stationary, the measurements describe
+signal strength at the ESP's location, not at the phone's changing location.
+The phone's ARCore coordinates alone cannot tell you where a stationary ESP
+is. Mixed deployments preserve each device ID, mode, position, timestamp,
+position source, BSSID, channel, and RSSI so hardware differences can be
+calibrated instead of silently averaged.
+
+Wireless ESP packets are JSON version 1 and identify the device, sequence,
+timestamp, mode, and AP list. Give every scanner a unique `DEVICE_ID`; all
+devices may send to the same PC. The desktop tracks last-seen time and keeps
+device identities separate in the data model. The included GUI currently
+shows USB measurements in the plot and wireless device connection state; a
+future plotting pass can add per-device wireless AP rows without changing the
+protocol.
+
+## Android Companion
+
+Open `android_tracker/` in Android Studio, install SDK 35 and the ARCore
+dependency, and install on an ARCore-capable phone. Enter the computer's LAN IP
+and UDP port 5005, grant camera permission, and press Connect. The app sends
+`POSITION_UPDATE` continuously when connected and sends `WAYPOINT_MARK` only
+when Mark / Confirm Position is pressed. Reset Origin sets the local origin;
+ARCore visual-inertial tracking can drift and may become limited or paused.
+
+The Android project contains the native Kotlin UDP/protocol boundary and
+ARCore session lifecycle. Android Studio is required to build it; no WebView
+is used. The current companion is a field-testable protocol client, while
+full AR camera rendering and computer-to-phone guidance acknowledgement are
+identified as known limitations below.
+
+## Configuration and Migration
+
+Manual users can run `python wifi_scanner.py` exactly as before. For Automatic
+Survey, select Mode 1, leave the default UDP port at 5005, enter room
+dimensions and spacing, generate the grid, then Start. The phone and PC must
+be on the same LAN. Existing configuration files are not rewritten. Firmware
+wireless mode is opt-in by changing the clearly marked constants in the sketch;
+USB output remains the default.
+
+## Change Log
+
+### Unreleased automatic-survey upgrade
+
+Added `protocol.py`, `survey.py`, UDP position/device handling, mode switching,
+grid and guidance calculations, Android Studio sources, and optional firmware
+wireless configuration. Modified `wifi_scanner.py`, both firmware sketches,
+and this README. Preserved the original serial parser, baud rate, manual
+coordinates, Mark Position workflow, and legacy CSV columns. New metadata is
+appended only when non-USB device identity is present.
+
+Known limitations: firmware compilation requires the matching Arduino board
+cores; this environment has not flashed physical hardware. The Android project
+requires Android Studio/SDK/Gradle and has not been validated on a physical
+ARCore device here. The desktop currently receives ESP wireless status but
+does not yet merge wireless AP rows into the live plot or send acknowledged
+guidance packets back to Android. These limitations are intentionally not
+described as completed features.
+
+
 ## ✨ Features
 
 - 🔌 **Auto-detect serial port** — no need to know `/dev/ttyUSB0` or `COM3`

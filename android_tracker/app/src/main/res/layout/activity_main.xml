@@ -1,0 +1,14 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
+<LinearLayout android:orientation="vertical" android:padding="16dp" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <TextView android:id="@+id/tracking" android:text="ARCore: PAUSED" android:textSize="18sp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <TextView android:id="@+id/coordinates" android:text="X 0.000  Y 0.000  Z 0.000 m" android:textSize="22sp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <EditText android:id="@+id/host" android:hint="PC IP address" android:text="192.168.1.100" android:inputType="text" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <EditText android:id="@+id/port" android:hint="UDP port" android:text="5005" android:inputType="number" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <EditText android:id="@+id/waypoint" android:hint="Waypoint ID (from computer)" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <Button android:id="@+id/connect" android:text="Connect" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <Button android:id="@+id/reset" android:text="Reset Origin (0,0,0)" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <Button android:id="@+id/mark" android:text="Mark / Confirm Position" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <Button android:id="@+id/pause" android:text="Pause Survey" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <TextView android:id="@+id/guidance" android:text="Guidance: waiting for computer" android:textSize="18sp" android:paddingTop="12dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <TextView android:id="@+id/stats" android:text="Packets sent: 0" android:layout_width="match_parent" android:layout_height="wrap_content" />
+</LinearLayout></ScrollView>
