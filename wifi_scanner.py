@@ -160,10 +160,10 @@ def save_csv(snapshot, path="wifi_map.csv"):
 class WiFiMapperApp:
     MARKERS = ["o", "^", "s", "D", "v", "P", "X", "*", "<", ">"]
     def __init__(self):
+        self.root = tk.Tk(); self.root.title("Wi-Fi RSSI 3D Mapper"); self.root.minsize(1050, 720); self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.reader = self.udp = None; self.position = None; self.grid = None; self.target = None
         self.wireless_measurements = defaultdict(list); self.device_configs = {}
         self.survey_state, self.confirmed_events = "Idle", set(); self.mode = tk.StringVar(value="Manual Mode")
-        self.root = tk.Tk(); self.root.title("Wi-Fi RSSI 3D Mapper"); self.root.minsize(1050, 720); self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._build_ui(); self.animation_id = None
 
     def _build_ui(self):
