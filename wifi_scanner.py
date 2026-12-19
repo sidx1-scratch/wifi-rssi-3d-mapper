@@ -518,8 +518,9 @@ class WiFiMapperApp(QMainWindow):
         layout.setContentsMargins(20, 18, 20, 20)
         intro = QLabel(
             "Survey using the computer Wi-Fi adapter or a USB ESP32/ESP8266. "
-            "Mobile mode advances through the generated coordinates after the selected "
-            "number of scans. Stationary mode records repeatedly at the fixed XYZ."
+            "For stationary surveying, enter the laptop or ESP position once and scans "
+            "repeat there. For mobile surveying, carry the scanner through the displayed "
+            "coordinates; the survey advances after the selected number of scans."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -528,12 +529,27 @@ class WiFiMapperApp(QMainWindow):
         auto_box = QGroupBox("Local automatic survey")
         form = QFormLayout(auto_box)
         self.auto_mode = QComboBox()
-        self.auto_mode.addItems(["mobile", "stationary"])
+        self.auto_mode.addItem("Mobile — follow generated waypoints", "mobile")
+        self.auto_mode.addItem("Stationary — stay at one XYZ position", "stationary")
+        self.auto_mode.currentIndexChanged.connect(self._local_mode_changed)
         self.auto_reads = QSpinBox()
         self.auto_reads.setRange(1, 100)
         self.auto_reads.setValue(3)
-        form.addRow("Survey mode", self.auto_mode)
-        form.addRow("Scan batches per coordinate", self.auto_reads)
+        form.addRow("Scanner movement", self.auto_mode)
+        form.addRow("Scans at each waypoint", self.auto_reads)
+        self.local_fixed_coords = []
+        fixed_widget = QWidget()
+        fixed_row = QHBoxLayout(fixed_widget)
+        fixed_row.setContentsMargins(0, 0, 0, 0)
+        for axis in ("X", "Y", "Z"):
+            field = QDoubleSpinBox()
+            field.setRange(-10000, 10000)
+            field.setDecimals(3)
+            self.local_fixed_coords.append(field)
+            fixed_row.addWidget(field)
+        form.addRow("Stationary position (m)", fixed_widget)
+        self.local_fixed_widget = fixed_widget
+        self._local_mode_changed()
         layout.addWidget(auto_box)
         actions = QHBoxLayout()
         for label, state in (("Generate grid", None), ("Start", "Running"),
@@ -564,6 +580,10 @@ class WiFiMapperApp(QMainWindow):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(content)
         return scroll
+
+    def _local_mode_changed(self, *_):
+        if hasattr(self, "local_fixed_widget"):
+            self.local_fixed_widget.setVisible(self.auto_mode.currentData() == "stationary")
 
     def _source_changed(self, *_):
         host_mode = self.source_combo.currentIndex() == 0
@@ -615,7 +635,7 @@ class WiFiMapperApp(QMainWindow):
             f"({position[0]:.2f}, {position[1]:.2f}, {position[2]:.2f}) m"
         )
         if (self.survey_state == "Running" and self.survey_method == 1
-                and self.auto_mode.currentText() == "mobile"):
+                and self.auto_mode.currentData() == "mobile"):
             self._auto_batch_complete()
         self._update_plot()
 
@@ -646,7 +666,7 @@ class WiFiMapperApp(QMainWindow):
     def _serial_scan(self, count, position):
         self.statusBar().showMessage(f"ESP scan: {count} access points at {position}")
         if (self.survey_state == "Running" and self.survey_method == 1
-                and self.auto_mode.currentText() == "mobile"):
+                and self.auto_mode.currentData() == "mobile"):
             self._auto_batch_complete()
 
     def _disconnect(self):
@@ -768,14 +788,22 @@ class WiFiMapperApp(QMainWindow):
                     return
                 self.auto_waypoint_index = 0
                 self.auto_readings_at_waypoint = 0
-                if self.auto_mode.currentText() == "stationary":
-                    self.position = tuple(field.value() for field in self.fixed_coords)
+                if self.auto_mode.currentData() == "stationary":
+                    self.position = tuple(field.value() for field in self.local_fixed_coords)
                     for field, value in zip(self.coords, self.position):
                         field.setValue(value)
+                    if self.reader:
+                        self.reader.configure(
+                            self.device_id.text().strip() or "USB-ESP", "stationary", self.position
+                        )
+                elif self.reader:
+                    self.reader.configure(
+                        self.device_id.text().strip() or "USB-ESP", "mobile", None
+                    )
         self.survey_state = state
         self.survey_label.setText(state)
         if (self.survey_state == "Running" and self.survey_method == 1
-                and self.auto_mode.currentText() == "mobile"):
+                and self.auto_mode.currentData() == "mobile"):
             self._show_auto_target()
         else:
             self._guide()
@@ -783,8 +811,8 @@ class WiFiMapperApp(QMainWindow):
     def _automatic_position(self):
         if self.survey_state != "Running" or self.survey_method != 1:
             return None
-        if self.auto_mode.currentText() == "stationary":
-            return tuple(field.value() for field in self.fixed_coords)
+        if self.auto_mode.currentData() == "stationary":
+            return tuple(field.value() for field in self.local_fixed_coords)
         if not self.grid:
             return None
         return self.grid.waypoints[min(self.auto_waypoint_index, len(self.grid.waypoints)-1)]["position"]
@@ -792,7 +820,7 @@ class WiFiMapperApp(QMainWindow):
     def _auto_batch_complete(self):
         if (not self.grid or self.survey_state != "Running"
                 or self.survey_method != 1
-                or self.auto_mode.currentText() != "mobile"):
+                or self.auto_mode.currentData() != "mobile"):
             return
         self.auto_readings_at_waypoint += 1
         if self.auto_readings_at_waypoint >= self.auto_reads.value():
@@ -815,6 +843,8 @@ class WiFiMapperApp(QMainWindow):
             f"{self.auto_readings_at_waypoint + 1}/{self.auto_reads.value()} · "
             f"coordinate {self.auto_waypoint_index + 1}/{len(self.grid.waypoints)}"
         )
+        if self.reader:
+            self.reader.set_position(*self.position)
         self.grid.mark(item["id"])
 
     def _guide(self):
