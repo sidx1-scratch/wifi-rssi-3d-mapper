@@ -280,6 +280,7 @@ class WiFiMapperApp(QMainWindow):
         self.auto_readings_at_waypoint = 0
         self.wireless_measurements = defaultdict(list)
         self.device_configs = {}
+        self.visual_control_sets = []
         self.survey_state = "Idle"
         self.confirmed_events = set()
         self.bridge = UiBridge()
@@ -303,14 +304,19 @@ class WiFiMapperApp(QMainWindow):
                         margin-top: 12px; padding: 14px 12px 12px; font-weight: 600; }
             QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }
             QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: #ffffff;
-                border: 1px solid #ccd4e0; border-radius: 5px; padding: 6px; min-height: 20px; }
-            QPushButton { background: #ffffff; border: 1px solid #cbd4e1; border-radius: 6px;
-                padding: 8px 13px; font-weight: 600; }
-            QPushButton:hover { background: #edf2f8; }
+                border: 1px solid #ccd4e0; border-radius: 8px; padding: 7px 9px; min-height: 22px; }
+            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+                border: 1px solid #2558c7; }
+            QPushButton { background: #ffffff; border: 1px solid #cbd4e1; border-radius: 9px;
+                padding: 9px 15px; font-weight: 600; min-height: 20px; }
+            QPushButton:hover { background: #edf2f8; border-color: #9aabc2; }
             QPushButton#primary { background: #2558c7; color: white; border-color: #2558c7; }
             QPushButton#primary:hover { background: #1d49a8; }
+            QPushButton:pressed { padding-top: 10px; padding-bottom: 8px; }
+            QPushButton:disabled { color: #9aa5b5; background: #edf0f4; }
             QTabWidget::pane { border: 0; }
-            QTabBar::tab { background: transparent; padding: 10px 18px; color: #657187; }
+            QTabBar::tab { background: transparent; padding: 11px 20px; color: #657187;
+                           border-radius: 8px 8px 0 0; }
             QTabBar::tab:selected { color: #2558c7; border-bottom: 2px solid #2558c7;
                                     font-weight: 700; }
             QStatusBar { background: #ffffff; color: #657187; border-top: 1px solid #dfe4ec; }
@@ -447,17 +453,18 @@ class WiFiMapperApp(QMainWindow):
         filter_form = QFormLayout(filter_box)
         self.ap_combo = QComboBox()
         self.ap_combo.addItem("All access points", "ALL")
-        self.ap_combo.currentIndexChanged.connect(self._update_plot)
+        self.ap_combo.currentIndexChanged.connect(lambda: self._visual_controls_changed(self.ap_combo))
         filter_form.addRow("Filter", self.ap_combo)
         self.plot_mode = QComboBox()
         self.plot_mode.addItem("Signal strength heatmap", "heatmap")
         self.plot_mode.addItem("Access points", "aps")
-        self.plot_mode.currentIndexChanged.connect(self._update_plot)
+        self.plot_mode.currentIndexChanged.connect(lambda: self._visual_controls_changed(self.plot_mode))
         filter_form.addRow("Visualization", self.plot_mode)
         self.floor_combo = QComboBox()
         self.floor_combo.addItem("All floors", None)
-        self.floor_combo.currentIndexChanged.connect(self._update_plot)
+        self.floor_combo.currentIndexChanged.connect(lambda: self._visual_controls_changed(self.floor_combo))
         filter_form.addRow("Floor", self.floor_combo)
+        self._register_visual_controls(self.ap_combo, self.plot_mode, self.floor_combo)
         save_btn = QPushButton("Export CSV")
         save_btn.clicked.connect(self._save)
         filter_form.addRow(save_btn)
@@ -496,6 +503,7 @@ class WiFiMapperApp(QMainWindow):
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         layout.addWidget(intro)
+        self._add_tab_visual_controls(layout)
         self.survey_method = 0
         config = QGroupBox("Survey area")
         grid = QGridLayout(config)
@@ -581,6 +589,7 @@ class WiFiMapperApp(QMainWindow):
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         layout.addWidget(intro)
+        self._add_tab_visual_controls(layout)
         self.survey_method = 1
         auto_box = QGroupBox("Local automatic survey")
         form = QFormLayout(auto_box)
@@ -639,6 +648,68 @@ class WiFiMapperApp(QMainWindow):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(content)
         return scroll
+
+    def _add_tab_visual_controls(self, layout):
+        box = QGroupBox("3D map visualization")
+        form = QFormLayout(box)
+        ap = QComboBox()
+        ap.addItem("All access points", "ALL")
+        mode = QComboBox()
+        mode.addItem("Signal strength heatmap", "heatmap")
+        mode.addItem("Access points", "aps")
+        floor = QComboBox()
+        floor.addItem("All floors", None)
+        for label, control in (("Access point", ap), ("View", mode), ("Floor", floor)):
+            form.addRow(label, control)
+        self._register_visual_controls(ap, mode, floor)
+        hint = QLabel("These controls also update the Live map. Estimated coverage is shown as translucent color; measured samples have outlined markers.")
+        hint.setWordWrap(True)
+        hint.setObjectName("muted")
+        form.addRow(hint)
+        show_map = QPushButton("Open Live map")
+        show_map.clicked.connect(lambda: self.tabs.setCurrentIndex(0))
+        form.addRow(show_map)
+        layout.addWidget(box)
+
+    def _register_visual_controls(self, ap, mode, floor):
+        controls = (ap, mode, floor)
+        self.visual_control_sets.append(controls)
+        for widget in controls:
+            widget.currentIndexChanged.connect(
+                lambda _index, source=widget: self._visual_controls_changed(source)
+            )
+
+    def _visual_controls_changed(self, source):
+        source_set = next((items for items in self.visual_control_sets if source in items), None)
+        if source_set is None:
+            return
+        for items in self.visual_control_sets:
+            if items is source_set:
+                continue
+            for source_widget, target_widget in zip(source_set, items):
+                target_widget.blockSignals(True)
+                if source_widget is source_set[0]:
+                    target_widget.setCurrentIndex(max(0, target_widget.findData(source_widget.currentData())))
+                elif source_widget is source_set[1]:
+                    target_widget.setCurrentIndex(max(0, target_widget.findData(source_widget.currentData())))
+                else:
+                    target_widget.setCurrentIndex(max(0, target_widget.findData(source_widget.currentData())))
+                target_widget.blockSignals(False)
+        self._update_plot()
+
+    def _sync_visual_combo_items(self):
+        if not self.visual_control_sets:
+            return
+        primary = self.visual_control_sets[0]
+        for controls in self.visual_control_sets[1:]:
+            for source, target in zip(primary, controls):
+                selected = target.currentData()
+                target.blockSignals(True)
+                target.clear()
+                for index in range(source.count()):
+                    target.addItem(source.itemText(index), source.itemData(index))
+                target.setCurrentIndex(max(0, target.findData(selected)))
+                target.blockSignals(False)
 
     def _local_mode_changed(self, *_):
         if hasattr(self, "local_fixed_widget"):
@@ -1022,6 +1093,7 @@ class WiFiMapperApp(QMainWindow):
                 for bssid, rows in snapshot.items()
             }
             snapshot = {bssid: rows for bssid, rows in snapshot.items() if rows}
+        self._sync_visual_combo_items()
 
         self.ax.clear()
         groups, total = [], 0
