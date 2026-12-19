@@ -1,27 +1,37 @@
 #!/usr/bin/env python3
-"""Dual-mode Wi-Fi RSSI 3D mapper.
+"""Desktop Wi-Fi RSSI mapper with host and ESP acquisition modes."""
 
-Manual Mode retains the original USB serial workflow. Automatic Survey adds a
-versioned UDP link to the optional Android ARCore companion.
-"""
-import csv, platform, socket, sys, threading, time, tkinter as tk
+import csv
+import socket
+import subprocess
+import sys
+import threading
+import time
 from collections import defaultdict
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
 
-from protocol import decode_packet, event_id, make_packet, encode_packet
-from survey import WaypointGrid, guidance, fresh, valid_position
+from PySide6.QtCore import QObject, QTimer, Qt, Signal
+from PySide6.QtWidgets import (
+    QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
+    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
+    QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from host_wifi import scan_networks
+from protocol import decode_packet, encode_packet, make_packet
+from survey import WaypointGrid, fresh, guidance, valid_position
 
 try:
     import serial
     import serial.tools.list_ports
 except ImportError:
     sys.exit("pyserial is required. Install it with: pip install pyserial")
+
 try:
     import matplotlib
-    matplotlib.use("TkAgg")
+    matplotlib.use("QtAgg")
     import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
     from matplotlib.colors import Normalize
     from matplotlib.cm import ScalarMappable
 except ImportError:
@@ -29,46 +39,61 @@ except ImportError:
 
 
 def detect_serial_ports():
-    return [p.device for p in sorted(serial.tools.list_ports.comports(), key=lambda p: p.device)]
+    return [port.device for port in sorted(serial.tools.list_ports.comports(),
+                                           key=lambda item: item.device)]
 
 
 def guess_best_port():
     ports = serial.tools.list_ports.comports()
-    words = ("CP210", "CH340", "CH910", "FTDI", "USB", "usbserial", "Silicon Labs", "wch.cn")
-    for p in ports:
-        desc = f"{p.description} {p.manufacturer or ''} {p.hwid or ''}"
-        if any(word.lower() in desc.lower() for word in words): return p.device
+    words = ("CP210", "CH340", "CH910", "FTDI", "USB", "usbserial",
+             "Silicon Labs", "wch.cn")
+    for port in ports:
+        description = f"{port.description} {port.manufacturer or ''} {port.hwid or ''}"
+        if any(word.lower() in description.lower() for word in words):
+            return port.device
     return ports[0].device if ports else None
 
 
 class UdpReceiver:
     """Non-blocking receiver for phone position and multi-ESP packets."""
-    def __init__(self, ip="0.0.0.0", port=5005):
-        self.ip, self.port, self.sock = ip, int(port), None
-        self.stop_event, self.thread = threading.Event(), None
-        self.lock, self.devices = threading.Lock(), {}
-        self.live_position, self.position_address, self.last_position_seq = None, None, -1
+
+    def __init__(self, port=5005):
+        self.port = int(port)
+        self.sock = None
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.lock = threading.Lock()
+        self.devices = {}
+        self.live_position = None
+        self.position_address = None
+        self.last_position_seq = -1
         self.on_packet = None
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind((self.ip, self.port)); self.sock.settimeout(.25)
-        self.thread = threading.Thread(target=self._run, daemon=True); self.thread.start()
+        self.sock.bind(("0.0.0.0", self.port))
+        self.sock.settimeout(.25)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
 
     def stop(self):
         self.stop_event.set()
-        if self.sock: self.sock.close()
-        if self.thread: self.thread.join(timeout=1)
+        if self.sock:
+            self.sock.close()
+        if self.thread:
+            self.thread.join(timeout=1)
 
     def _run(self):
         while not self.stop_event.is_set():
-            try: raw, address = self.sock.recvfrom(8192)
-            except (socket.timeout, OSError): continue
-            try: packet = decode_packet(raw)
-            except (ValueError, UnicodeError): continue
-            # ESP uptime timestamps are useful for ordering but are not Unix
-            # time; retain the PC receive time for CSV timestamps.
+            try:
+                raw, address = self.sock.recvfrom(8192)
+            except (socket.timeout, OSError):
+                continue
+            try:
+                packet = decode_packet(raw)
+            except (ValueError, UnicodeError):
+                continue
             packet["_received_ms"] = int(time.time() * 1000)
             if packet["type"] == "POSITION_UPDATE":
                 xyz = tuple(packet.get("xyz", ()))
@@ -78,259 +103,742 @@ class UdpReceiver:
                         self.live_position, self.position_address = packet, address
             if packet["type"] in ("SCAN_DATA", "DEVICE_HEARTBEAT"):
                 self._device(packet, address)
-            if self.on_packet: self.on_packet(packet, address)
+            if self.on_packet:
+                self.on_packet(packet, address)
 
     def _device(self, packet, address):
         with self.lock:
-            item = self.devices.setdefault(packet["device_id"], {"last_seq": -1, "mode": "mobile"})
-            if packet["seq"] <= item["last_seq"]: return
-            item.update(last_seq=packet["seq"], last_seen=time.time(), address=address,
-                        mode=packet.get("mode", item["mode"]), position=packet.get("position"),
-                        scans=item.get("scans", 0) + (packet["type"] == "SCAN_DATA"))
+            item = self.devices.setdefault(
+                packet["device_id"], {"last_seq": -1, "mode": "mobile"}
+            )
+            if packet["seq"] <= item["last_seq"]:
+                return
+            item.update(
+                last_seq=packet["seq"], last_seen=time.time(), address=address,
+                mode=packet.get("mode", item["mode"]),
+                position=packet.get("position"),
+                scans=item.get("scans", 0) + (packet["type"] == "SCAN_DATA"),
+            )
 
 
 class SerialReader:
     """Legacy SCAN_BEGIN/AP/SCAN_END parser with source metadata."""
-    def __init__(self, port, baud=115200, device_id="USB-ESP", mode="mobile", fixed_position=None):
-        self.ser, self.device_id, self.mode = serial.Serial(port, baud, timeout=1), device_id, mode
+
+    def __init__(self, port, baud=115200, device_id="USB-ESP",
+                 mode="mobile", fixed_position=None):
+        self.ser = serial.Serial(port, baud, timeout=1)
+        self.device_id, self.mode = device_id, mode
         self.fixed_position = tuple(fixed_position) if valid_position(fixed_position) else None
-        self.lock, self.stop_event = threading.Lock(), threading.Event()
-        self.measurements, self.current_position = defaultdict(list), None
-        self.selected_ap, self.on_scan = None, None
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.measurements = defaultdict(list)
+        self.current_position = None
+        self.selected_ap = None
+        self.on_scan = None
         self.thread = threading.Thread(target=self._run, daemon=True)
 
-    def start(self): self.thread.start()
+    def start(self):
+        self.thread.start()
+
     def stop(self):
         self.stop_event.set()
-        try: self.ser.close()
-        except Exception: pass
+        self.ser.close()
+
     def set_position(self, x, y, z):
-        with self.lock: self.current_position = (x, y, z)
+        with self.lock:
+            self.current_position = (x, y, z)
+
     def configure(self, device_id, mode, fixed_position=None):
         with self.lock:
             self.device_id, self.mode = device_id, mode
             self.fixed_position = tuple(fixed_position) if valid_position(fixed_position) else None
+
     def get_snapshot(self):
-        with self.lock: return {key: list(value) for key, value in self.measurements.items()}
+        with self.lock:
+            return {key: list(value) for key, value in self.measurements.items()}
+
     def add_scan(self, rows, position, stamp=None, source="serial"):
-        if not valid_position(position): return 0
+        if not valid_position(position):
+            return 0
         stamp = time.time() if stamp is None else stamp
         with self.lock:
             for bssid, channel, rssi in rows:
-                self.measurements[bssid].append({"bssid": bssid, "x": position[0], "y": position[1], "z": position[2], "channel": channel, "rssi": rssi, "timestamp": stamp, "device_id": self.device_id, "mode": self.mode, "position_source": source})
+                self.measurements[bssid].append({
+                    "bssid": bssid, "x": position[0], "y": position[1], "z": position[2],
+                    "channel": channel, "rssi": rssi, "timestamp": stamp,
+                    "device_id": self.device_id, "mode": self.mode,
+                    "position_source": source,
+                })
         return len(rows)
+
     def _run(self):
         position, rows = None, []
         while not self.stop_event.is_set():
             try:
                 raw = self.ser.readline()
-                if not raw: continue
+                if not raw:
+                    continue
                 fields = raw.decode("utf-8", errors="ignore").strip().split(",")
                 if fields[0] == "SCAN_BEGIN":
                     with self.lock:
-                        position = self.fixed_position if self.mode == "stationary" else self.current_position
+                        position = (self.fixed_position if self.mode == "stationary"
+                                    else self.current_position)
                     rows = []
                 elif fields[0] == "AP" and len(fields) == 4:
-                    try: rows.append((fields[1].upper(), int(fields[2]), int(fields[3])))
-                    except ValueError: pass
+                    try:
+                        rows.append((fields[1].upper(), int(fields[2]), int(fields[3])))
+                    except ValueError:
+                        continue
                 elif fields[0] == "SCAN_END":
                     count = self.add_scan(rows, position)
-                    if count and self.on_scan: self.on_scan(count, position)
+                    if count and self.on_scan:
+                        self.on_scan(count, position)
                     position, rows = None, []
-            except (ValueError, serial.SerialException): self.stop_event.set()
+            except (ValueError, serial.SerialException):
+                self.stop_event.set()
 
+
+class HostWifiReader:
+    """Poll the computer's own Wi-Fi adapter without an ESP device."""
+
+    def __init__(self, on_scan, on_error, interval=5):
+        self.on_scan, self.on_error = on_scan, on_error
+        self.interval = interval
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=2)
+
+    def _run(self):
+        last_error = None
+        while not self.stop_event.is_set():
+            try:
+                readings = scan_networks()
+                last_error = None
+                self.on_scan(readings)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                error = str(exc)
+                if error != last_error:
+                    self.on_error(error)
+                    last_error = error
+            self.stop_event.wait(self.interval)
 
 def save_csv(snapshot, path="wifi_map.csv"):
-    rows = [row for values in snapshot.values() for row in values]; p = Path(path)
-    extended = any(row.get("device_id") not in (None, "USB-ESP") or
-                   row.get("mode") == "stationary" or
-                   row.get("position_source") not in (None, "serial", "manual")
-                   for row in rows)
+    rows = [row for values in snapshot.values() for row in values]
+    output = Path(path)
+    extended = any(
+        row.get("device_id") not in (None, "USB-ESP")
+        or row.get("mode") == "stationary"
+        or row.get("position_source") not in (None, "serial", "manual")
+        for row in rows
+    )
     fields = ["bssid", "x_m", "y_m", "z_m", "channel", "rssi_dbm", "unix_time"]
-    if extended: fields += ["device_id", "device_mode", "position_source"]
-    with p.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle); writer.writerow(fields)
+    if extended:
+        fields += ["device_id", "device_mode", "position_source"]
+    with output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(fields)
         for row in rows:
-            values = [row["bssid"], row["x"], row["y"], row["z"], row["channel"], row["rssi"], row["timestamp"]]
-            if extended: values += [row.get("device_id", "USB-ESP"), row.get("mode", "mobile"), row.get("position_source", "manual")]
+            values = [row["bssid"], row["x"], row["y"], row["z"],
+                      row["channel"], row["rssi"], row["timestamp"]]
+            if extended:
+                values += [row.get("device_id", "USB-ESP"), row.get("mode", "mobile"),
+                           row.get("position_source", "manual")]
             writer.writerow(values)
-    return str(p.resolve())
+    return str(output.resolve())
 
 
-class WiFiMapperApp:
+class UiBridge(QObject):
+    packet = Signal(object, object)
+    host_scan = Signal(object)
+    host_error = Signal(str)
+    serial_scan = Signal(int, object)
+
+
+class WiFiMapperApp(QMainWindow):
     MARKERS = ["o", "^", "s", "D", "v", "P", "X", "*", "<", ">"]
+
     def __init__(self):
-        self.root = tk.Tk(); self.root.title("Wi-Fi RSSI 3D Mapper"); self.root.minsize(1050, 720); self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.reader = self.udp = None; self.position = None; self.grid = None; self.target = None
-        self.wireless_measurements = defaultdict(list); self.device_configs = {}
-        self.survey_state, self.confirmed_events = "Idle", set(); self.mode = tk.StringVar(value="Manual Mode")
-        self._build_ui(); self.animation_id = None
+        super().__init__()
+        self.setWindowTitle("Wi-Fi RSSI Mapper")
+        self.resize(1280, 820)
+        self.setMinimumSize(980, 650)
+        self.reader = self.udp = self.host_reader = None
+        self.position = None
+        self.grid = self.target = None
+        self.wireless_measurements = defaultdict(list)
+        self.device_configs = {}
+        self.survey_state = "Idle"
+        self.confirmed_events = set()
+        self.bridge = UiBridge()
+        self.bridge.packet.connect(self._packet)
+        self.bridge.host_scan.connect(self._host_scan)
+        self.bridge.host_error.connect(self._host_error)
+        self.bridge.serial_scan.connect(self._serial_scan)
+        self._build_ui()
+        self.refresh_ports()
+        self.plot_timer = QTimer(self)
+        self.plot_timer.timeout.connect(self._update_plot)
+        self.plot_timer.start(1000)
 
     def _build_ui(self):
-        top = ttk.Frame(self.root, padding=8); top.pack(fill=tk.X)
-        ttk.Label(top, text="Mode:").pack(side=tk.LEFT)
-        combo = ttk.Combobox(top, textvariable=self.mode, state="readonly", width=24, values=["Manual Mode", "Mode 1: Automatic Survey"]); combo.pack(side=tk.LEFT, padx=4); combo.bind("<<ComboboxSelected>>", self._mode_changed)
-        ttk.Label(top, text="Serial Port:").pack(side=tk.LEFT, padx=(12, 0)); self.port_var = tk.StringVar(); self.port_combo = ttk.Combobox(top, textvariable=self.port_var, width=18, state="readonly"); self.port_combo.pack(side=tk.LEFT, padx=4); ttk.Button(top, text="⟳", width=3, command=self._refresh_ports).pack(side=tk.LEFT)
-        ttk.Label(top, text="Baud:").pack(side=tk.LEFT, padx=(10, 0)); self.baud_var = tk.StringVar(value="115200"); ttk.Entry(top, textvariable=self.baud_var, width=8).pack(side=tk.LEFT, padx=4); self.connect_btn = ttk.Button(top, text="Connect", command=self._toggle_connect); self.connect_btn.pack(side=tk.LEFT, padx=8)
-        config = ttk.LabelFrame(self.root, text="Scanner configuration", padding=6); config.pack(fill=tk.X, padx=8); self.scanner_vars = {"id": tk.StringVar(value="USB-ESP"), "mode": tk.StringVar(value="mobile"), "x": tk.StringVar(value="0"), "y": tk.StringVar(value="0"), "z": tk.StringVar(value="0")}
-        ttk.Label(config, text="Device ID").pack(side=tk.LEFT); ttk.Entry(config, textvariable=self.scanner_vars["id"], width=14).pack(side=tk.LEFT, padx=3); ttk.Label(config, text="Mode").pack(side=tk.LEFT); ttk.Combobox(config, textvariable=self.scanner_vars["mode"], values=["mobile", "stationary"], state="readonly", width=11).pack(side=tk.LEFT, padx=3)
-        for label, key in (("Fixed X", "x"), ("Y", "y"), ("Z", "z")):
-            ttk.Label(config, text=label).pack(side=tk.LEFT); ttk.Entry(config, textvariable=self.scanner_vars[key], width=6).pack(side=tk.LEFT, padx=2)
-        ttk.Button(config, text="Apply scanner config", command=self._apply_scanner_config).pack(side=tk.LEFT, padx=6)
-        pos = ttk.LabelFrame(self.root, text="Position (metres)", padding=8); pos.pack(fill=tk.X, padx=8, pady=4); self.coords = []
-        for label, attr in (("X:", "x_var"), ("Y:", "y_var"), ("Z:", "z_var")):
-            ttk.Label(pos, text=label).pack(side=tk.LEFT); var = tk.StringVar(value="0.0"); setattr(self, attr, var); entry = ttk.Entry(pos, textvariable=var, width=8); entry.pack(side=tk.LEFT, padx=(2, 10)); self.coords.append(entry)
-        self.mark_btn = ttk.Button(pos, text="Mark Position", command=self._mark); self.mark_btn.pack(side=tk.LEFT, padx=6); ttk.Button(pos, text="Save CSV", command=self._save).pack(side=tk.LEFT, padx=4); ttk.Label(pos, text="Filter AP:").pack(side=tk.LEFT, padx=(14, 0)); self.ap_var = tk.StringVar(value="ALL"); self.ap_combo = ttk.Combobox(pos, textvariable=self.ap_var, width=20, state="readonly"); self.ap_combo.pack(side=tk.LEFT, padx=4); self.ap_combo.bind("<<ComboboxSelected>>", self._filter)
-        survey = ttk.LabelFrame(self.root, text="Automatic Survey", padding=6); survey.pack(fill=tk.X, padx=8); self.grid_vars = {}
-        for label, key, default in (("Width", "width", "5"), ("Length", "length", "5"), ("Height", "height", "2.5"), ("Spacing", "spacing", "1"), ("UDP", "port", "5005")):
-            ttk.Label(survey, text=label).pack(side=tk.LEFT); self.grid_vars[key] = tk.StringVar(value=default); ttk.Entry(survey, textvariable=self.grid_vars[key], width=7).pack(side=tk.LEFT, padx=(2, 7))
-        for text, command in (("Regenerate Grid", self._grid), ("Start", lambda: self._state("Running")), ("Pause", lambda: self._state("Paused")), ("Resume", lambda: self._state("Running")), ("Stop", lambda: self._state("Idle"))): ttk.Button(survey, text=text, command=command).pack(side=tk.LEFT, padx=2)
-        self.survey_var = tk.StringVar(value="Idle"); ttk.Label(survey, textvariable=self.survey_var).pack(side=tk.LEFT, padx=8); self.guidance_var = tk.StringVar(value="Manual Mode does not require Android."); ttk.Label(survey, textvariable=self.guidance_var).pack(side=tk.LEFT)
-        self.device_var = tk.StringVar(value="ESP scanners: none | Android: disconnected"); ttk.Label(self.root, textvariable=self.device_var, relief="sunken", anchor="w").pack(fill=tk.X, side=tk.BOTTOM, padx=8, pady=(0, 4)); self.status_var = tk.StringVar(value="Disconnected"); ttk.Label(self.root, textvariable=self.status_var, relief="sunken", anchor="w").pack(fill=tk.X, side=tk.BOTTOM, padx=8)
-        self.fig = plt.Figure(figsize=(10, 6), dpi=100); self.ax = self.fig.add_subplot(111, projection="3d"); self.norm = Normalize(vmin=-100, vmax=-30); sm = ScalarMappable(norm=self.norm, cmap="turbo"); sm.set_array([]); self.fig.colorbar(sm, ax=self.ax, pad=.12, shrink=.78).set_label("RSSI (dBm) — closer to 0 is stronger"); self.canvas = FigureCanvasTkAgg(self.fig, master=self.root); self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=8, pady=4); self._refresh_ports(); self._mode_changed()
+        self.setStyleSheet("""
+            QMainWindow, QWidget { background: #f4f6fa; color: #172033; font-size: 13px; }
+            QFrame#header { background: #ffffff; border-bottom: 1px solid #dfe4ec; }
+            QLabel#title { font-size: 22px; font-weight: 700; color: #14213d; }
+            QLabel#subtitle, QLabel#muted { color: #657187; }
+            QGroupBox { background: #ffffff; border: 1px solid #dfe4ec; border-radius: 9px;
+                        margin-top: 12px; padding: 14px 12px 12px; font-weight: 600; }
+            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }
+            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: #ffffff;
+                border: 1px solid #ccd4e0; border-radius: 5px; padding: 6px; min-height: 20px; }
+            QPushButton { background: #ffffff; border: 1px solid #cbd4e1; border-radius: 6px;
+                padding: 8px 13px; font-weight: 600; }
+            QPushButton:hover { background: #edf2f8; }
+            QPushButton#primary { background: #2558c7; color: white; border-color: #2558c7; }
+            QPushButton#primary:hover { background: #1d49a8; }
+            QTabWidget::pane { border: 0; }
+            QTabBar::tab { background: transparent; padding: 10px 18px; color: #657187; }
+            QTabBar::tab:selected { color: #2558c7; border-bottom: 2px solid #2558c7;
+                                    font-weight: 700; }
+            QStatusBar { background: #ffffff; color: #657187; border-top: 1px solid #dfe4ec; }
+        """)
+        central = QWidget()
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        header = QFrame()
+        header.setObjectName("header")
+        header_layout = QHBoxLayout(header)
+        title_box = QVBoxLayout()
+        title = QLabel("Wi-Fi RSSI Mapper")
+        title.setObjectName("title")
+        subtitle = QLabel("Capture and map nearby access-point signal strength")
+        subtitle.setObjectName("subtitle")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+        header_layout.addLayout(title_box)
+        header_layout.addStretch()
+        header_layout.addWidget(QLabel("Collection source"))
+        self.source_combo = QComboBox()
+        self.source_combo.addItems(["Computer Wi-Fi adapter", "ESP8266 / ESP32 (USB)"])
+        self.source_combo.currentIndexChanged.connect(self._source_changed)
+        header_layout.addWidget(self.source_combo)
+        outer.addWidget(header)
 
-    def _mode_changed(self, _event=None):
-        automatic = self.mode.get().startswith("Mode 1")
-        for entry in self.coords: entry.configure(state="readonly" if automatic else "normal")
-        self.mark_btn.configure(text="Confirm Waypoint" if automatic else "Mark Position")
-        if automatic and self.udp is None:
-            try: self.udp = UdpReceiver(port=int(self.grid_vars["port"].get())); self.udp.on_packet = lambda packet, address: self.root.after(0, self._packet, packet, address); self.udp.start(); self.status_var.set(f"UDP listening on {self.udp.port}")
-            except (OSError, ValueError) as exc: messagebox.showerror("UDP Error", str(exc)); self.udp = None
-        elif not automatic and self.udp: self.udp.stop(); self.udp = None; self.status_var.set("Manual Mode")
-    def _refresh_ports(self):
-        ports = detect_serial_ports(); self.port_combo["values"] = ports or ["(none)"]; best = guess_best_port(); self.port_var.set(best if best in ports else (ports[0] if ports else "(none)"))
-    def _toggle_connect(self): self._disconnect() if self.reader else self._connect()
-    def _connect(self):
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_map_page(), "Live map")
+        self.tabs.addTab(self._build_survey_page(), "Automatic survey")
+        outer.addWidget(self.tabs)
+        self.setCentralWidget(central)
+        self.statusBar().showMessage("Ready")
+
+    def _build_map_page(self):
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(14)
+        controls = QWidget()
+        controls.setMinimumWidth(280)
+        controls.setMaximumWidth(340)
+        form = QVBoxLayout(controls)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setSpacing(8)
+
+        source_box = QGroupBox("Connection")
+        source_layout = QVBoxLayout(source_box)
+        self.host_btn = QPushButton("Start computer scan")
+        self.host_btn.setObjectName("primary")
+        self.host_btn.clicked.connect(self._toggle_host)
+        self.serial_box = QWidget()
+        serial_form = QFormLayout(self.serial_box)
+        serial_form.setContentsMargins(0, 0, 0, 0)
+        self.port_combo = QComboBox()
+        refresh_btn = QPushButton("Refresh ports")
+        refresh_btn.clicked.connect(self.refresh_ports)
+        port_row = QHBoxLayout()
+        port_row.addWidget(self.port_combo, 1)
+        port_row.addWidget(refresh_btn)
+        serial_form.addRow("Serial port", port_row)
+        self.baud = QSpinBox()
+        self.baud.setRange(1200, 2000000)
+        self.baud.setValue(115200)
+        serial_form.addRow("Baud rate", self.baud)
+        self.serial_btn = QPushButton("Connect ESP")
+        self.serial_btn.setObjectName("primary")
+        self.serial_btn.clicked.connect(self._toggle_serial)
+        source_layout.addWidget(self.host_btn)
+        source_layout.addWidget(self.serial_box)
+        source_layout.addWidget(self.serial_btn)
+        self.host_hint = QLabel(
+            "Uses the computer's Wi-Fi adapter. Signal values from OS tools may be estimates."
+        )
+        self.host_hint.setWordWrap(True)
+        self.host_hint.setObjectName("muted")
+        source_layout.addWidget(self.host_hint)
+        form.addWidget(source_box)
+
+        position_box = QGroupBox("Measurement position (metres)")
+        position_form = QFormLayout(position_box)
+        self.coords = []
+        for axis in ("X", "Y", "Z"):
+            field = QDoubleSpinBox()
+            field.setRange(-10000, 10000)
+            field.setDecimals(3)
+            field.setValue(0)
+            position_form.addRow(axis, field)
+            self.coords.append(field)
+        mark = QPushButton("Mark position")
+        mark.clicked.connect(self._mark)
+        position_form.addRow(mark)
+        form.addWidget(position_box)
+
+        filter_box = QGroupBox("View")
+        filter_form = QFormLayout(filter_box)
+        self.ap_combo = QComboBox()
+        self.ap_combo.addItem("All access points", "ALL")
+        self.ap_combo.currentIndexChanged.connect(self._update_plot)
+        filter_form.addRow("Filter", self.ap_combo)
+        save_btn = QPushButton("Export CSV")
+        save_btn.clicked.connect(self._save)
+        filter_form.addRow(save_btn)
+        form.addWidget(filter_box)
+        form.addStretch()
+
+        plot_panel = QFrame()
+        plot_panel.setStyleSheet("QFrame { background: white; border: 1px solid #dfe4ec; border-radius: 9px; }")
+        plot_layout = QVBoxLayout(plot_panel)
+        self.plot_summary = QLabel("No readings yet")
+        self.plot_summary.setContentsMargins(8, 4, 8, 0)
+        self.fig = plt.Figure(figsize=(8, 6), dpi=100, facecolor="white")
+        self.ax = self.fig.add_subplot(111, projection="3d")
+        self.norm = Normalize(vmin=-100, vmax=-30)
+        scalar = ScalarMappable(norm=self.norm, cmap="turbo")
+        scalar.set_array([])
+        self.fig.colorbar(scalar, ax=self.ax, pad=.12, shrink=.78).set_label("RSSI (dBm)")
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        plot_layout.addWidget(self.plot_summary)
+        plot_layout.addWidget(self.canvas, 1)
+        layout.addWidget(controls)
+        layout.addWidget(plot_panel, 1)
+        self._source_changed()
+        return page
+
+    def _build_survey_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(14)
+        intro = QLabel(
+            "Use the Android companion to send live position and confirm each waypoint. "
+            "ESP Wi-Fi scan packets are received here independently of the USB scanner."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(intro)
+        config = QGroupBox("Survey area")
+        grid = QGridLayout(config)
+        self.grid_fields = {}
+        for col, (label, key, value) in enumerate((
+            ("Width (m)", "width", 5), ("Length (m)", "length", 5),
+            ("Height (m)", "height", 2.5), ("Spacing (m)", "spacing", 1),
+            ("UDP port", "port", 5005),
+        )):
+            field = QDoubleSpinBox() if key != "port" else QSpinBox()
+            if key == "port":
+                field.setRange(1, 65535)
+            else:
+                field.setRange(0.01 if key == "spacing" else 0, 10000)
+                field.setDecimals(2)
+            field.setValue(value)
+            self.grid_fields[key] = field
+            grid.addWidget(QLabel(label), 0, col)
+            grid.addWidget(field, 1, col)
+        layout.addWidget(config)
+
+        device_box = QGroupBox("ESP scanner configuration")
+        device_form = QFormLayout(device_box)
+        self.device_id = QLineEdit("USB-ESP")
+        self.device_mode = QComboBox()
+        self.device_mode.addItems(["mobile", "stationary"])
+        self.fixed_coords = []
+        fixed_row = QHBoxLayout()
+        for _axis in ("X", "Y", "Z"):
+            field = QDoubleSpinBox()
+            field.setRange(-10000, 10000)
+            field.setDecimals(3)
+            self.fixed_coords.append(field)
+            fixed_row.addWidget(field)
+        device_form.addRow("Device ID", self.device_id)
+        device_form.addRow("ESP position mode", self.device_mode)
+        device_form.addRow("Fixed XYZ (stationary)", fixed_row)
+        apply_device = QPushButton("Apply scanner settings")
+        apply_device.clicked.connect(self._apply_scanner_config)
+        device_form.addRow(apply_device)
+        layout.addWidget(device_box)
+
+        actions = QHBoxLayout()
+        for text, action, primary in (
+            ("Generate grid", self._grid, False),
+            ("Start", lambda: self._state("Running"), True),
+            ("Pause", lambda: self._state("Paused"), False),
+            ("Resume", lambda: self._state("Running"), False),
+            ("Stop", lambda: self._state("Idle"), False),
+        ):
+            button = QPushButton(text)
+            if primary:
+                button.setObjectName("primary")
+            button.clicked.connect(action)
+            actions.addWidget(button)
+        actions.addStretch()
+        layout.addLayout(actions)
+        self.survey_label = QLabel("Idle")
+        self.survey_label.setStyleSheet("font-size: 20px; font-weight: 700;")
+        self.guidance_label = QLabel("Generate a grid to begin.")
+        self.guidance_label.setWordWrap(True)
+        self.device_label = QLabel("ESP scanners: none | Android: disconnected")
+        self.device_label.setObjectName("muted")
+        layout.addWidget(self.survey_label)
+        layout.addWidget(self.guidance_label)
+        layout.addWidget(self.device_label)
+        layout.addStretch()
+        return page
+
+    def _source_changed(self, *_):
+        host_mode = self.source_combo.currentIndex() == 0
+        self.source_combo.setEnabled(not self.host_reader and not self.reader)
+        self.host_btn.setVisible(host_mode)
+        self.host_hint.setVisible(host_mode)
+        self.serial_box.setVisible(not host_mode)
+        self.serial_btn.setVisible(not host_mode)
+
+    def refresh_ports(self):
+        ports = detect_serial_ports()
+        selected = guess_best_port()
+        self.port_combo.clear()
+        self.port_combo.addItems(ports or ["(none)"])
+        if selected in ports:
+            self.port_combo.setCurrentText(selected)
+
+    def _toggle_host(self):
+        if self.host_reader:
+            self.host_reader.stop()
+            self.host_reader = None
+            self.host_btn.setText("Start computer scan")
+            self.source_combo.setEnabled(True)
+            self.statusBar().showMessage("Computer Wi-Fi scan stopped")
+            return
+        self.host_reader = HostWifiReader(
+            lambda readings: self.bridge.host_scan.emit(readings),
+            lambda error: self.bridge.host_error.emit(error),
+        )
+        self.host_reader.start()
+        self.source_combo.setEnabled(False)
+        self.host_btn.setText("Stop computer scan")
+        self.statusBar().showMessage("Scanning with computer Wi-Fi adapter")
+
+    def _host_scan(self, readings):
+        position = tuple(field.value() for field in self.coords)
+        stamp = time.time()
+        for reading in readings:
+            self.wireless_measurements[reading["bssid"]].append({
+                "bssid": reading["bssid"], "x": position[0], "y": position[1],
+                "z": position[2], "channel": reading["channel"], "rssi": reading["rssi"],
+                "timestamp": stamp, "device_id": "COMPUTER-WIFI", "mode": "host",
+                "position_source": "computer-wifi",
+            })
+        self.statusBar().showMessage(
+            f"Computer Wi-Fi: captured {len(readings)} access points at "
+            f"({position[0]:.2f}, {position[1]:.2f}, {position[2]:.2f}) m"
+        )
+        self._update_plot()
+
+    def _host_error(self, error):
+        self.statusBar().showMessage(f"Computer Wi-Fi scan unavailable: {error}")
+
+    def _toggle_serial(self):
+        if self.reader:
+            self._disconnect()
+            return
         try:
-            fixed = self._fixed_position()
-            self.reader = SerialReader(self.port_var.get(), int(self.baud_var.get()), self.scanner_vars["id"].get().strip() or "USB-ESP", self.scanner_vars["mode"].get(), fixed)
-        except (ValueError, serial.SerialException) as exc: return messagebox.showerror("Serial Error", str(exc))
-        self.reader.on_scan = lambda count, position: self.root.after(0, lambda: self.status_var.set(f"Scan: {count} APs at {position}")); self.reader.start(); self.connect_btn.configure(text="Disconnect"); self._update_plot()
+            port = self.port_combo.currentText()
+            if not port or port == "(none)":
+                raise ValueError("No serial port is available.")
+            self.reader = SerialReader(
+                port, self.baud.value(), self.device_id.text().strip() or "USB-ESP",
+                self.device_mode.currentText(), self._fixed_position(),
+            )
+        except (ValueError, serial.SerialException) as exc:
+            QMessageBox.critical(self, "Serial connection failed", str(exc))
+            return
+        self.reader.on_scan = lambda count, position: self.bridge.serial_scan.emit(count, position)
+        self.reader.start()
+        self.source_combo.setEnabled(False)
+        self.serial_btn.setText("Disconnect ESP")
+        self._update_plot()
+
+    def _serial_scan(self, count, position):
+        self.statusBar().showMessage(f"ESP scan: {count} access points at {position}")
+
     def _disconnect(self):
-        if self.reader: self.reader.stop(); self.reader = None
-        self.connect_btn.configure(text="Connect")
-        if self.animation_id: self.root.after_cancel(self.animation_id); self.animation_id = None
+        if self.reader:
+            self.reader.stop()
+            self.reader = None
+        self.serial_btn.setText("Connect ESP")
+        self.source_combo.setEnabled(not self.host_reader)
+
     def _fixed_position(self):
-        try: return tuple(float(self.scanner_vars[key].get()) for key in ("x", "y", "z"))
-        except ValueError: raise ValueError("Fixed scanner X, Y, Z must be numbers")
+        return tuple(field.value() for field in self.fixed_coords)
+
     def _apply_scanner_config(self):
-        try: fixed = self._fixed_position()
-        except ValueError as exc: return messagebox.showerror("Scanner Error", str(exc))
-        device_id = self.scanner_vars["id"].get().strip() or "ESP"; mode = self.scanner_vars["mode"].get()
+        device_id = self.device_id.text().strip() or "ESP"
+        mode = self.device_mode.currentText()
+        fixed = self._fixed_position()
         self.device_configs[device_id] = {"mode": mode, "position": fixed}
-        if self.reader: self.reader.configure(device_id, mode, fixed)
-        self.status_var.set(f"Configured {device_id} as {mode}" + (f" at {fixed}" if mode == "stationary" else ""))
+        if self.reader:
+            self.reader.configure(device_id, mode, fixed)
+        self.statusBar().showMessage(f"Configured {device_id} as {mode}")
+
     def _packet(self, packet, address):
         if packet["type"] == "POSITION_UPDATE" and valid_position(packet.get("xyz")):
-            self.position = tuple(packet["xyz"]); [var.set(f"{value:.3f}") for var, value in zip((self.x_var, self.y_var, self.z_var), self.position)]
-        elif packet["type"] == "WAYPOINT_MARK": self._confirm(packet)
-        elif packet["type"] == "SCAN_DATA": self._wireless_scan(packet)
+            self.position = tuple(packet["xyz"])
+            for field, value in zip(self.coords, self.position):
+                field.setValue(value)
+        elif packet["type"] == "WAYPOINT_MARK":
+            self._confirm(packet)
+        elif packet["type"] == "SCAN_DATA":
+            self._wireless_scan(packet)
         if self.udp:
-            with self.udp.lock: devices = dict(self.udp.devices)
-            labels = [f"{key}: {'Connected' if time.time()-value.get('last_seen', 0)<5 else 'Disconnected'}" for key, value in devices.items()]
-            self.device_var.set("ESP scanners: " + (", ".join(labels) or "none") + f" | Android: {address[0]}:{address[1]}")
+            with self.udp.lock:
+                devices = dict(self.udp.devices)
+            labels = [
+                f"{key}: {'Connected' if time.time() - value.get('last_seen', 0) < 5 else 'Disconnected'}"
+                for key, value in devices.items()
+            ]
+            self.device_label.setText(
+                "ESP scanners: " + (", ".join(labels) or "none")
+                + f" | Android: {address[0]}:{address[1]}"
+            )
         self._guide()
-        if self.animation_id is None: self._update_plot()
+        self._update_plot()
 
     def _wireless_scan(self, packet):
-        """Store a wireless scan only at a valid mobile position or fixed station.
-
-        A mobile ESP scan is paired with the latest phone position only when
-        its timestamp is no older than the 500 ms association window. A
-        stationary packet must carry its configured fixed position.
-        """
-        if not isinstance(packet.get("aps"), list): return
-        device_id = packet["device_id"]; configured = self.device_configs.get(device_id, {})
+        if not isinstance(packet.get("aps"), list):
+            return
+        device_id = packet["device_id"]
+        configured = self.device_configs.get(device_id, {})
         mode = configured.get("mode", packet.get("mode", "mobile"))
         position = configured.get("position") if mode == "stationary" else None
-        if position is None and mode == "stationary": position = tuple(packet.get("position", ()))
         source = "stationary-fixed" if mode == "stationary" else "android-live"
+        if position is None and mode == "stationary":
+            position = tuple(packet.get("position", ()))
         if position is None:
             with self.udp.lock:
                 live = dict(self.udp.live_position) if self.udp.live_position else None
-            if not live or not fresh(live): return
+            if not live or not fresh(live):
+                return
             position = tuple(live["xyz"])
         rows = []
         for ap in packet["aps"]:
-            try: rows.append((str(ap["bssid"]).upper(), int(ap["channel"]), int(ap["rssi"])))
-            except (KeyError, TypeError, ValueError): continue
-        if not valid_position(position): return
+            try:
+                rows.append((str(ap["bssid"]).upper(), int(ap["channel"]), int(ap["rssi"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not valid_position(position):
+            return
         stamp = packet.get("_received_ms", int(time.time() * 1000)) / 1000.0
         for bssid, channel, rssi in rows:
-            self.wireless_measurements[bssid].append({"bssid": bssid, "x": position[0], "y": position[1], "z": position[2], "channel": channel, "rssi": rssi, "timestamp": stamp, "device_id": device_id, "mode": mode, "position_source": source})
+            self.wireless_measurements[bssid].append({
+                "bssid": bssid, "x": position[0], "y": position[1], "z": position[2],
+                "channel": channel, "rssi": rssi, "timestamp": stamp,
+                "device_id": device_id, "mode": mode, "position_source": source,
+            })
+
     def _grid(self):
-        try: self.grid = WaypointGrid(*(self.grid_vars[key].get() for key in ("width", "length", "height", "spacing"))); self.confirmed_events.clear(); self._guide(); self.status_var.set(f"Generated {len(self.grid.waypoints)} waypoints")
-        except ValueError as exc: messagebox.showerror("Grid Error", str(exc))
+        try:
+            self.grid = WaypointGrid(*(
+                self.grid_fields[key].value()
+                for key in ("width", "length", "height", "spacing")
+            ))
+            self.confirmed_events.clear()
+            self._guide()
+            self.statusBar().showMessage(f"Generated {len(self.grid.waypoints)} waypoints")
+        except ValueError as exc:
+            QMessageBox.critical(self, "Invalid survey grid", str(exc))
+
+    def _ensure_udp(self):
+        if self.udp:
+            return True
+        try:
+            self.udp = UdpReceiver(port=self.grid_fields["port"].value())
+            self.udp.on_packet = lambda packet, address: self.bridge.packet.emit(packet, address)
+            self.udp.start()
+            self.statusBar().showMessage(f"UDP listening on port {self.udp.port}")
+            return True
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "UDP receiver failed", str(exc))
+            self.udp = None
+            return False
+
     def _state(self, state):
-        if state == "Running" and self.grid is None: self._grid()
-        self.survey_var.set(state); self.survey_state = state; self._guide()
+        if state == "Running":
+            if not self.grid:
+                self._grid()
+            if not self.grid or not self._ensure_udp():
+                return
+        self.survey_state = state
+        self.survey_label.setText(state)
+        self._guide()
+
     def _guide(self):
-        if not self.grid: return
+        if not self.grid:
+            return
         self.target = self.grid.next_target(self.position)
-        if not self.target: self.survey_var.set("Complete"); self.guidance_var.set("Survey complete"); return
-        info = guidance(self.position, self.target["position"]); self.guidance_var.set(f"Target {self.target['id']} {self.target['position']} | {info['distance_m']} m | {info['direction']} {info['suggested_distance_m']} m | {self.grid.visited_count}/{len(self.grid.waypoints)}")
+        if not self.target:
+            self.survey_label.setText("Complete")
+            self.guidance_label.setText("Survey complete")
+            return
+        info = guidance(self.position, self.target["position"])
+        self.guidance_label.setText(
+            f"Next: {self.target['id']} at {self.target['position']} m  ·  "
+            f"{info['distance_m']} m away  ·  {info['direction']} "
+            f"{info['suggested_distance_m']} m  ·  "
+            f"{self.grid.visited_count}/{len(self.grid.waypoints)} complete"
+        )
         self._send_guidance(info)
 
     def _send_guidance(self, info):
-        if not self.udp or not self.udp.position_address or not self.target: return
-        packet = make_packet("NEXT_WAYPOINT", "computer", int(time.time() * 1000),
-                             waypoint_id=self.target["id"], target_xyz=self.target["position"],
-                             guidance=info, progress=self.grid.visited_count,
-                             remaining=self.grid.remaining_count, status=self.survey_state)
-        try: self.udp.sock.sendto(encode_packet(packet), self.udp.position_address)
-        except OSError: pass
+        if not self.udp or not self.udp.position_address or not self.target:
+            return
+        packet = make_packet(
+            "NEXT_WAYPOINT", "computer", int(time.time() * 1000),
+            waypoint_id=self.target["id"], target_xyz=self.target["position"],
+            guidance=info, progress=self.grid.visited_count,
+            remaining=self.grid.remaining_count, status=self.survey_state,
+        )
+        try:
+            self.udp.sock.sendto(encode_packet(packet), self.udp.position_address)
+        except OSError:
+            self.statusBar().showMessage("Could not send waypoint guidance to Android")
+
     def _confirm(self, packet):
-        if self.survey_state != "Running" or not self.target or packet.get("waypoint_id") != self.target["id"] or not fresh(packet): return
-        if packet.get("event_id") in self.confirmed_events: return
-        self.confirmed_events.add(packet.get("event_id"));
-        if self.reader and self.reader.mode != "stationary": self.reader.set_position(*tuple(packet["xyz"]))
-        self.grid.mark(self.target["id"]); self.status_var.set(f"Confirmed {self.target['id']}"); self._guide()
+        if (self.survey_state != "Running" or not self.target
+                or packet.get("waypoint_id") != self.target["id"] or not fresh(packet)):
+            return
+        event = packet.get("event_id")
+        if not event or event in self.confirmed_events:
+            return
+        self.confirmed_events.add(event)
+        if self.reader and self.reader.mode != "stationary":
+            self.reader.set_position(*tuple(packet["xyz"]))
+        self.grid.mark(self.target["id"])
+        self.statusBar().showMessage(f"Confirmed {self.target['id']}")
+        self._guide()
+
     def _mark(self):
-        if self.mode.get().startswith("Mode 1"): return self.status_var.set("Use Mark / Confirm on Android; live positions never confirm waypoints")
-        if not self.reader: return messagebox.showinfo("Info", "Connect to a serial port first.")
-        try: position = tuple(float(var.get()) for var in (self.x_var, self.y_var, self.z_var))
-        except ValueError: return messagebox.showerror("Error", "X, Y, Z must be numbers.")
-        if self.reader.mode != "stationary": self.reader.set_position(*position)
-        self.status_var.set(f"Position set to {position} m")
-    def _save(self):
-        if not self.reader and not self.wireless_measurements: return messagebox.showinfo("Info", "No data to save.")
-        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="wifi_map.csv")
-        if path:
-            combined = defaultdict(list)
-            if self.reader:
-                for bssid, rows in self.reader.get_snapshot().items(): combined[bssid].extend(rows)
-            for bssid, rows in self.wireless_measurements.items(): combined[bssid].extend(rows)
-            self.status_var.set(f"Saved → {save_csv(combined, path)}")
-    def _filter(self, _event=None):
-        if self.reader: self.reader.selected_ap = None if self.ap_var.get() == "ALL" else self.ap_var.get()
-    def _update_plot(self):
-        if not self.reader and not self.wireless_measurements: return
-        snapshot = defaultdict(list)
+        self.position = tuple(field.value() for field in self.coords)
+        if self.reader and self.reader.mode != "stationary":
+            self.reader.set_position(*self.position)
+        self.statusBar().showMessage(f"Position set to {self.position} m")
+
+    def _snapshot(self):
+        combined = defaultdict(list)
         if self.reader:
-            for bssid, rows in self.reader.get_snapshot().items(): snapshot[bssid].extend(rows)
-            active = self.reader.selected_ap
-        else: active = None
-        for bssid, rows in self.wireless_measurements.items(): snapshot[bssid].extend(rows)
-        self.ap_combo["values"] = ["ALL"] + sorted(snapshot); snapshot = {active: snapshot.get(active, [])} if active else snapshot; self.ax.clear(); total = 0
-        groups = []
+            for bssid, rows in self.reader.get_snapshot().items():
+                combined[bssid].extend(rows)
+        for bssid, rows in self.wireless_measurements.items():
+            combined[bssid].extend(rows)
+        return combined
+
+    def _save(self):
+        snapshot = self._snapshot()
+        if not any(snapshot.values()):
+            QMessageBox.information(self, "No readings", "There is no data to export yet.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export readings", "wifi_map.csv", "CSV files (*.csv)"
+        )
+        if path:
+            if not path.lower().endswith(".csv"):
+                path += ".csv"
+            self.statusBar().showMessage(f"Saved {save_csv(snapshot, path)}")
+
+    def _update_plot(self, *_):
+        snapshot = self._snapshot()
+        active = self.ap_combo.currentData()
+        bssids = sorted(snapshot)
+        if self.ap_combo.count() != len(bssids) + 1 or any(
+            self.ap_combo.itemText(index + 1) != bssid
+            for index, bssid in enumerate(bssids)
+        ):
+            selected = active
+            self.ap_combo.blockSignals(True)
+            self.ap_combo.clear()
+            self.ap_combo.addItem("All access points", "ALL")
+            for bssid in bssids:
+                self.ap_combo.addItem(bssid, bssid)
+            index = self.ap_combo.findData(selected)
+            self.ap_combo.setCurrentIndex(max(0, index))
+            self.ap_combo.blockSignals(False)
+            active = self.ap_combo.currentData()
+        if active != "ALL":
+            snapshot = {active: snapshot.get(active, [])}
+
+        self.ax.clear()
+        groups, total = [], 0
         for bssid, rows in sorted(snapshot.items()):
             by_device = defaultdict(list)
-            for row in rows: by_device[row.get("device_id", "USB-ESP")].append(row)
-            for device_id, device_rows in sorted(by_device.items()): groups.append((device_id, bssid, device_rows))
+            for row in rows:
+                by_device[row.get("device_id", "USB-ESP")].append(row)
+            for device_id, device_rows in sorted(by_device.items()):
+                groups.append((device_id, bssid, device_rows))
         for index, (device_id, bssid, rows) in enumerate(groups):
-            if rows: self.ax.scatter([r["x"] for r in rows], [r["y"] for r in rows], [r["z"] for r in rows], c=[r["rssi"] for r in rows], cmap="turbo", norm=self.norm, s=55, marker=self.MARKERS[index % len(self.MARKERS)], label=f"{device_id}:{bssid}"); total += len(rows)
+            if rows:
+                self.ax.scatter(
+                    [row["x"] for row in rows], [row["y"] for row in rows],
+                    [row["z"] for row in rows], c=[row["rssi"] for row in rows],
+                    cmap="turbo", norm=self.norm, s=48,
+                    marker=self.MARKERS[index % len(self.MARKERS)],
+                    label=f"{device_id}: {bssid}",
+                )
+                total += len(rows)
         if self.grid:
-            for visited, color, marker in ((False, "gray", "o"), (True, "green", "o")):
-                points = [item["position"] for item in self.grid.waypoints if item["visited"] == visited]
-                if points: self.ax.scatter(*zip(*points), facecolors="none" if not visited else color, edgecolors=color, marker=marker, label="visited" if visited else "unvisited")
-        if valid_position(self.position): self.ax.scatter(*self.position, c="black", marker="X", s=100, label="current")
-        if self.target: self.ax.scatter(*self.target["position"], c="red", marker="*", s=150, label="next target")
-        self.ax.set(xlabel="X (m)", ylabel="Y (m)", zlabel="Z (m)"); self.ax.set_title(f"Wi-Fi RSSI 3D Map — {total} readings"); self.ax.legend(loc="upper left", fontsize=7); self.ax.view_init(elev=27, azim=-55); self.canvas.draw_idle(); self.animation_id = self.root.after(1000, self._update_plot)
-    def _on_close(self):
+            for visited, color in ((False, "gray"), (True, "green")):
+                points = [item["position"] for item in self.grid.waypoints
+                          if item["visited"] == visited]
+                if points:
+                    self.ax.scatter(
+                        *zip(*points), facecolors="none" if not visited else color,
+                        edgecolors=color, label="visited" if visited else "unvisited",
+                    )
+        if valid_position(self.position):
+            self.ax.scatter(*self.position, c="black", marker="X", s=90, label="current")
+        if self.target:
+            self.ax.scatter(*self.target["position"], c="red", marker="*", s=130,
+                            label="next target")
+        self.ax.set(xlabel="X (m)", ylabel="Y (m)", zlabel="Z (m)")
+        self.ax.set_title(f"Signal readings · {total}")
+        if groups or self.grid:
+            self.ax.legend(loc="upper left", fontsize=7)
+        self.ax.view_init(elev=27, azim=-55)
+        self.plot_summary.setText(f"{total:,} readings · {len(bssids)} access points")
+        self.canvas.draw_idle()
+
+    def closeEvent(self, event):
+        if self.host_reader:
+            self.host_reader.stop()
         self._disconnect()
-        if self.udp: self.udp.stop()
-        self.root.destroy()
-    def run(self): self.root.mainloop()
+        if self.udp:
+            self.udp.stop()
+        event.accept()
 
 
-if __name__ == "__main__": WiFiMapperApp().run()
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = WiFiMapperApp()
+    window.show()
+    sys.exit(app.exec())

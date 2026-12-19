@@ -10,7 +10,7 @@
 
 <img src="wifi_rssi_visualization.png" alt="RSSI Visualization" width="800"/>
 
-*Scan Wi-Fi access points, record signal strength at different locations, and visualise the data in real-time 3D — all from a simple Tkinter GUI.*
+*Scan Wi-Fi access points, record signal strength at different locations, and visualise the data in real-time 3D — with your computer's Wi-Fi adapter or an ESP scanner.*
 
 </div>
 
@@ -61,11 +61,9 @@ calibrated instead of silently averaged.
 
 Wireless ESP packets are JSON version 1 and identify the device, sequence,
 timestamp, mode, and AP list. Give every scanner a unique `DEVICE_ID`; all
-devices may send to the same PC. The desktop tracks last-seen time and keeps
-device identities separate in the data model. The included GUI currently
-shows USB measurements in the plot and wireless device connection state; a
-future plotting pass can add per-device wireless AP rows without changing the
-protocol.
+devices may send to the same PC. The desktop tracks last-seen time and keeps device identities separate in the
+data model. Wireless ESP access-point readings are plotted and exported along
+with serial and computer-adapter measurements.
 
 ## Android Companion
 
@@ -152,7 +150,8 @@ features, they are free to do so and document any problems they encounter.
 ## ✨ Features
 
 - 🔌 **Auto-detect serial port** — no need to know `/dev/ttyUSB0` or `COM3`
-- 🖥️ **Tkinter GUI** — connect, set position, filter APs, and save CSV with clicks
+- 🖥️ **Desktop GUI** — a streamlined Qt interface for computer Wi-Fi or ESP scanners
+- 📶 **Computer Wi-Fi scanning** — collect nearby AP readings without an ESP board
 - 📊 **Live 3D RSSI plot** — colour-coded scatter updated every second
 - 💾 **CSV export** — standard format for further analysis
 - 📈 **Static visualisation** — generate a 4-panel PNG from any CSV
@@ -165,7 +164,8 @@ features, they are free to do so and document any problems they encounter.
 
 ```
 wifi-rssi-3d-mapper/
-├── wifi_scanner.py                  # Main app — Tkinter GUI + live 3D plot
+├── wifi_scanner.py                  # Main app — Qt GUI + live 3D plot
+├── host_wifi.py                     # Native OS Wi-Fi scan adapters
 ├── plot_csv.py                      # Generate a PNG from a CSV file
 ├── requirements.txt                 # Python dependencies
 ├── wifi_map.csv                     # Sample data
@@ -186,8 +186,8 @@ wifi-rssi-3d-mapper/
 ### Prerequisites
 
 - **Python 3.8+** (any OS)
-- **An ESP8266 or ESP32 board** flashed with the included firmware
-- A USB cable to connect the board to your computer
+- **Optional:** an ESP8266 or ESP32 board flashed with the included firmware
+- **Optional:** a USB data cable to connect an ESP to your computer
 
 ### 1. Clone the repo, create a virtual environment, and install dependencies
 
@@ -213,15 +213,15 @@ Then install the Python packages:
 pip install -r requirements.txt
 ```
 
-> **Linux note:** If `tkinter` is missing on Debian/Ubuntu, install it with `sudo apt install python3-tk`. (macOS and Windows Python installers include Tkinter by default.)
+### 2. (Optional) Flash the ESP firmware
 
-### 2. Flash the firmware
+See [Flashing the ESP Firmware](#-flashing-the-esp-firmware) below if you want
+to use an ESP scanner.
 
-See [Flashing the ESP Firmware](#-flashing-the-esp-firmware) below.
+### 3. (Optional) Connect your ESP
 
-### 3. Plug in your flashed ESP board
-
-Connect your ESP8266 or ESP32 **with the flashed firmware** to your computer using a **data-capable** USB cable **before** launching the app. The board must be plugged in so the app can auto-detect its serial port.
+For USB scanning, connect the flashed board using a data-capable USB cable.
+Computer Wi-Fi scanning does not require an ESP or serial connection.
 
 ### 4. Run the app
 
@@ -229,7 +229,9 @@ Connect your ESP8266 or ESP32 **with the flashed firmware** to your computer usi
 python wifi_scanner.py
 ```
 
-That's it. The GUI opens, auto-detects your serial port, and you're ready to scan.
+That's it. The GUI opens with **Computer Wi-Fi adapter** selected; no ESP is
+required to start collecting readings. Choose **ESP8266 / ESP32 (USB)** to use
+the serial scanner instead.
 
 ---
 
@@ -237,16 +239,21 @@ That's it. The GUI opens, auto-detects your serial port, and you're ready to sca
 
 | Control | What it does |
 |---|---|
-| **Serial Port** dropdown | Pick the detected port (auto-selected) |
-| **⟳** button | Refresh the port list |
-| **Baud** | Default 115200 — matches the firmware |
-| **Connect / Disconnect** | Open or close the serial connection |
-| **X, Y, Z** fields | Your current position in metres |
-| **Mark Position** | Tell the app where the sensor is right now |
-| **Filter AP** dropdown | Show all APs or just one BSSID |
-| **Save CSV** | Export all readings to a `.csv` file |
+| **Collection source** | Select the computer's own Wi-Fi adapter or an ESP over USB |
+| **Start computer scan** | Scan nearby access points every five seconds without an ESP |
+| **Serial port / baud** | Select and connect an ESP8266 or ESP32 over USB |
+| **X, Y, Z** | Set the measurement position in metres |
+| **Mark position** | Update the current position for an ESP scanner |
+| **Filter / Export CSV** | Filter the map by BSSID or save all readings |
 
-> **Tip:** Set a room corner as your origin (0, 0, 0). Move the sensor, update X/Y/Z, click **Mark Position**, then wait for a scan or two. Repeat at every location you want to map.
+Computer scanning uses the OS-provided Wi-Fi tools: NetworkManager (`nmcli`) on
+Linux, `netsh` on Windows, and the `airport` scan utility on macOS. Some tools
+report signal as a percentage rather than dBm; those readings are converted to
+an approximate dBm value and are not directly comparable to ESP RSSI values.
+Wi-Fi scans can be restricted by the operating system while the adapter is
+disconnected, in use as a hotspot, or subject to platform permissions.
+
+> **Tip:** Set a room corner as your origin (0, 0, 0). Move the sensor or computer, update X/Y/Z, click **Mark Position**, then wait for a scan or two. Repeat at every location you want to map.
 
 ---
 
