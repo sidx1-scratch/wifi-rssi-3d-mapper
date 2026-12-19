@@ -143,6 +143,11 @@ devices must be configured with a fixed position before their packets are
 accepted. Important waypoint acknowledgements and full phone-side survey-state
 recovery remain future hardening work.
 
+## Community Testing
+
+Some features are not yet fully tested. If anyone wants to test the untested
+features, they are free to do so and document any problems they encounter.
+
 
 ## ✨ Features
 
