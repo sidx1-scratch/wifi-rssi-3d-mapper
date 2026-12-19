@@ -14,7 +14,7 @@ from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
     QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from host_wifi import scan_networks
@@ -334,7 +334,8 @@ class WiFiMapperApp(QMainWindow):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_map_page(), "Live map")
-        self.tabs.addTab(self._build_survey_page(), "Automatic survey")
+        self.tabs.addTab(self._build_survey_page(), "Android survey")
+        self.tabs.addTab(self._build_local_survey_page(), "No Android survey")
         outer.addWidget(self.tabs)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
@@ -431,8 +432,8 @@ class WiFiMapperApp(QMainWindow):
         return page
 
     def _build_survey_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
+        content = QWidget()
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(20, 18, 20, 20)
         layout.setSpacing(14)
         intro = QLabel(
@@ -442,9 +443,7 @@ class WiFiMapperApp(QMainWindow):
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         layout.addWidget(intro)
-        self.survey_method = QComboBox()
-        self.survey_method.addItems(["Android guided", "Local automatic (computer / USB)"])
-        layout.addWidget(self.survey_method)
+        self.survey_method = 0
         config = QGroupBox("Survey area")
         grid = QGridLayout(config)
         self.grid_fields = {}
@@ -464,17 +463,6 @@ class WiFiMapperApp(QMainWindow):
             grid.addWidget(QLabel(label), 0, col)
             grid.addWidget(field, 1, col)
         layout.addWidget(config)
-
-        auto_box = QGroupBox("Automatic computer / USB survey")
-        auto_form = QFormLayout(auto_box)
-        self.auto_mode = QComboBox()
-        self.auto_mode.addItems(["mobile", "stationary"])
-        self.auto_reads = QSpinBox()
-        self.auto_reads.setRange(1, 100)
-        self.auto_reads.setValue(3)
-        auto_form.addRow("Survey mode", self.auto_mode)
-        auto_form.addRow("Scan batches per coordinate", self.auto_reads)
-        layout.addWidget(auto_box)
 
         device_box = QGroupBox("ESP scanner configuration")
         device_form = QFormLayout(device_box)
@@ -522,7 +510,60 @@ class WiFiMapperApp(QMainWindow):
         layout.addWidget(self.guidance_label)
         layout.addWidget(self.device_label)
         layout.addStretch()
-        return page
+        return self._scroll_page(content)
+
+    def _build_local_survey_page(self):
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(20, 18, 20, 20)
+        intro = QLabel(
+            "Survey using the computer Wi-Fi adapter or a USB ESP32/ESP8266. "
+            "Mobile mode advances through the generated coordinates after the selected "
+            "number of scans. Stationary mode records repeatedly at the fixed XYZ."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(intro)
+        self.survey_method = 1
+        auto_box = QGroupBox("Local automatic survey")
+        form = QFormLayout(auto_box)
+        self.auto_mode = QComboBox()
+        self.auto_mode.addItems(["mobile", "stationary"])
+        self.auto_reads = QSpinBox()
+        self.auto_reads.setRange(1, 100)
+        self.auto_reads.setValue(3)
+        form.addRow("Survey mode", self.auto_mode)
+        form.addRow("Scan batches per coordinate", self.auto_reads)
+        layout.addWidget(auto_box)
+        actions = QHBoxLayout()
+        for label, state in (("Generate grid", None), ("Start", "Running"),
+                             ("Pause", "Paused"), ("Resume", "Running"), ("Stop", "Idle")):
+            button = QPushButton(label)
+            if state == "Running":
+                button.setObjectName("primary")
+            button.clicked.connect(self._grid if state is None else lambda checked=False, s=state: self._state(s))
+            actions.addWidget(button)
+        actions.addStretch()
+        layout.addLayout(actions)
+        self.survey_label = QLabel("Idle")
+        self.survey_label.setStyleSheet("font-size: 20px; font-weight: 700;")
+        self.guidance_label = QLabel("Generate a grid to begin.")
+        self.guidance_label.setWordWrap(True)
+        self.device_label = QLabel("ESP scanners: none | Android: disconnected")
+        self.device_label.setObjectName("muted")
+        layout.addWidget(self.survey_label)
+        layout.addWidget(self.guidance_label)
+        layout.addWidget(self.device_label)
+        layout.addStretch()
+        return self._scroll_page(content)
+
+    @staticmethod
+    def _scroll_page(content):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(content)
+        return scroll
 
     def _source_changed(self, *_):
         host_mode = self.source_combo.currentIndex() == 0
@@ -573,7 +614,7 @@ class WiFiMapperApp(QMainWindow):
             f"Computer Wi-Fi: captured {len(readings)} access points at "
             f"({position[0]:.2f}, {position[1]:.2f}, {position[2]:.2f}) m"
         )
-        if (self.survey_state == "Running" and self.survey_method.currentIndex() == 1
+        if (self.survey_state == "Running" and self.survey_method == 1
                 and self.auto_mode.currentText() == "mobile"):
             self._auto_batch_complete()
         self._update_plot()
@@ -604,7 +645,7 @@ class WiFiMapperApp(QMainWindow):
 
     def _serial_scan(self, count, position):
         self.statusBar().showMessage(f"ESP scan: {count} access points at {position}")
-        if (self.survey_state == "Running" and self.survey_method.currentIndex() == 1
+        if (self.survey_state == "Running" and self.survey_method == 1
                 and self.auto_mode.currentText() == "mobile"):
             self._auto_batch_complete()
 
@@ -716,7 +757,7 @@ class WiFiMapperApp(QMainWindow):
                 self._grid()
             if not self.grid:
                 return
-            if self.survey_method.currentIndex() == 0:
+            if self.survey_method == 0:
                 if not self._ensure_udp():
                     return
             else:
@@ -733,14 +774,14 @@ class WiFiMapperApp(QMainWindow):
                         field.setValue(value)
         self.survey_state = state
         self.survey_label.setText(state)
-        if (self.survey_state == "Running" and self.survey_method.currentIndex() == 1
+        if (self.survey_state == "Running" and self.survey_method == 1
                 and self.auto_mode.currentText() == "mobile"):
             self._show_auto_target()
         else:
             self._guide()
 
     def _automatic_position(self):
-        if self.survey_state != "Running" or self.survey_method.currentIndex() != 1:
+        if self.survey_state != "Running" or self.survey_method != 1:
             return None
         if self.auto_mode.currentText() == "stationary":
             return tuple(field.value() for field in self.fixed_coords)
@@ -750,7 +791,7 @@ class WiFiMapperApp(QMainWindow):
 
     def _auto_batch_complete(self):
         if (not self.grid or self.survey_state != "Running"
-                or self.survey_method.currentIndex() != 1
+                or self.survey_method != 1
                 or self.auto_mode.currentText() != "mobile"):
             return
         self.auto_readings_at_waypoint += 1
