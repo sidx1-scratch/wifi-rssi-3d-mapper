@@ -68,6 +68,39 @@ def distance(a, b):
     return math.sqrt(sum((float(x) - float(y)) ** 2 for x, y in zip(a, b)))
 
 
+def interpolate_idw(points, values, queries, power=2, min_distance=0.08):
+    """Estimate values at query points with inverse-distance weighting."""
+    if len(points) != len(values):
+        raise ValueError("points and values must have equal length")
+    if not points:
+        return []
+    if power <= 0 or min_distance <= 0:
+        raise ValueError("power and minimum distance must be positive")
+    estimates = []
+    for query in queries:
+        exact = [float(value) for point, value in zip(points, values)
+                 if distance(query, point) < min_distance]
+        if exact:
+            estimates.append(sum(exact) / len(exact))
+            continue
+        weights = []
+        for point in points:
+            d = distance(query, point)
+            weights.append(1.0 / max(d, min_distance) ** power)
+        estimates.append(sum(w * float(v) for w, v in zip(weights, values)) / sum(weights))
+    return estimates
+
+
+def floor_levels(rows):
+    return sorted({round(float(row["z"]), 2) for row in rows})
+
+
+def rows_on_floor(rows, floor):
+    if floor is None:
+        return list(rows)
+    return [row for row in rows if round(float(row["z"]), 2) == float(floor)]
+
+
 def guidance(current, target):
     if not valid_position(current) or not valid_position(target):
         return {"distance_m": None, "direction": "Tracking unavailable", "suggested_distance_m": None}

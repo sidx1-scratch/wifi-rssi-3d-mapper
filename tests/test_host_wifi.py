@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from host_wifi import parse_airport, parse_netsh, parse_nmcli
+from survey import floor_levels, interpolate_idw, rows_on_floor
 from wifi_scanner import save_csv
 
 
@@ -64,6 +65,23 @@ SSID 1 : Lab
         self.assertEqual(row["device_id"], "COMPUTER-WIFI")
         self.assertEqual(row["device_mode"], "host")
         self.assertEqual(row["position_source"], "computer-wifi")
+
+
+class VisualizationDataTests(unittest.TestCase):
+    def test_idw_returns_exact_value_at_measured_coordinate(self):
+        result = interpolate_idw([(0, 0), (1, 0)], [-40, -80], [(0, 0)])
+        self.assertAlmostEqual(result[0], -40)
+
+    def test_idw_estimate_between_samples_is_weighted_and_bounded(self):
+        result = interpolate_idw([(0, 0), (2, 0)], [-40, -80], [(1, 0)])[0]
+        self.assertGreater(result, -80)
+        self.assertLess(result, -40)
+
+    def test_floor_selector_rounds_levels_and_filters_rows(self):
+        rows = [{"z": 0.001, "rssi": -45}, {"z": 2.004, "rssi": -70}]
+        self.assertEqual(floor_levels(rows), [0.0, 2.0])
+        self.assertEqual(rows_on_floor(rows, 2.0), [rows[1]])
+        self.assertEqual(rows_on_floor(rows, None), rows)
 
 
 if __name__ == "__main__":

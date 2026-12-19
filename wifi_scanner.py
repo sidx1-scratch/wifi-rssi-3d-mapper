@@ -10,6 +10,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+import numpy as np
+
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
@@ -19,7 +21,10 @@ from PySide6.QtWidgets import (
 
 from host_wifi import scan_networks
 from protocol import decode_packet, encode_packet, make_packet
-from survey import WaypointGrid, fresh, guidance, valid_position
+from survey import (
+    WaypointGrid, floor_levels, fresh, guidance, interpolate_idw,
+    rows_on_floor, valid_position,
+)
 
 try:
     import serial
@@ -289,7 +294,7 @@ class WiFiMapperApp(QMainWindow):
         self.plot_timer.start(1000)
 
     def _build_ui(self):
-        self.setStyleSheet("""
+        self.base_stylesheet = """
             QMainWindow, QWidget { background: #f4f6fa; color: #172033; font-size: 13px; }
             QFrame#header { background: #ffffff; border-bottom: 1px solid #dfe4ec; }
             QLabel#title { font-size: 22px; font-weight: 700; color: #14213d; }
@@ -309,7 +314,9 @@ class WiFiMapperApp(QMainWindow):
             QTabBar::tab:selected { color: #2558c7; border-bottom: 2px solid #2558c7;
                                     font-weight: 700; }
             QStatusBar { background: #ffffff; color: #657187; border-top: 1px solid #dfe4ec; }
-        """)
+        """
+        self.dark_mode = False
+        self._apply_theme()
         central = QWidget()
         outer = QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -330,6 +337,9 @@ class WiFiMapperApp(QMainWindow):
         self.source_combo.addItems(["Computer Wi-Fi adapter", "ESP8266 / ESP32 (USB)"])
         self.source_combo.currentIndexChanged.connect(self._source_changed)
         header_layout.addWidget(self.source_combo)
+        self.theme_btn = QPushButton("Dark mode")
+        self.theme_btn.clicked.connect(self._toggle_theme)
+        header_layout.addWidget(self.theme_btn)
         outer.addWidget(header)
 
         self.tabs = QTabWidget()
@@ -339,6 +349,39 @@ class WiFiMapperApp(QMainWindow):
         outer.addWidget(self.tabs)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
+
+    def _toggle_theme(self):
+        self.dark_mode = not self.dark_mode
+        self._apply_theme()
+
+    def _apply_theme(self):
+        palette = {
+            "#f4f6fa": "#171b24", "#ffffff": "#232936",
+            "#172033": "#e5e9f0", "#14213d": "#f1f4f8",
+            "#657187": "#aeb8c8", "#dfe4ec": "#3b4555",
+            "#ccd4e0": "#4a5669", "#cbd4e1": "#4a5669",
+            "#edf2f8": "#30394a", "#2558c7": "#4d83ff",
+            "#1d49a8": "#3568db",
+        }
+        stylesheet = self.base_stylesheet
+        if self.dark_mode:
+            for light, dark in palette.items():
+                stylesheet = stylesheet.replace(light, dark)
+        self.setStyleSheet(stylesheet)
+        if hasattr(self, "theme_btn"):
+            self.theme_btn.setText("Light mode" if self.dark_mode else "Dark mode")
+        if hasattr(self, "fig"):
+            bg = "#171b24" if self.dark_mode else "white"
+            fg = "#e5e9f0" if self.dark_mode else "#172033"
+            panel = "#232936" if self.dark_mode else "white"
+            border = "#3b4555" if self.dark_mode else "#dfe4ec"
+            self.plot_panel.setStyleSheet(
+                f"QFrame {{ background: {panel}; border: 1px solid {border}; border-radius: 9px; }}"
+            )
+            self.fig.set_facecolor(bg)
+            self.ax.set_facecolor(bg)
+            self.plot_summary.setStyleSheet(f"color: {fg};")
+            self.canvas.draw_idle()
 
     def _build_map_page(self):
         page = QWidget()
@@ -406,6 +449,15 @@ class WiFiMapperApp(QMainWindow):
         self.ap_combo.addItem("All access points", "ALL")
         self.ap_combo.currentIndexChanged.connect(self._update_plot)
         filter_form.addRow("Filter", self.ap_combo)
+        self.plot_mode = QComboBox()
+        self.plot_mode.addItem("Signal strength heatmap", "heatmap")
+        self.plot_mode.addItem("Access points", "aps")
+        self.plot_mode.currentIndexChanged.connect(self._update_plot)
+        filter_form.addRow("Visualization", self.plot_mode)
+        self.floor_combo = QComboBox()
+        self.floor_combo.addItem("All floors", None)
+        self.floor_combo.currentIndexChanged.connect(self._update_plot)
+        filter_form.addRow("Floor", self.floor_combo)
         save_btn = QPushButton("Export CSV")
         save_btn.clicked.connect(self._save)
         filter_form.addRow(save_btn)
@@ -413,6 +465,7 @@ class WiFiMapperApp(QMainWindow):
         form.addStretch()
 
         plot_panel = QFrame()
+        self.plot_panel = plot_panel
         plot_panel.setStyleSheet("QFrame { background: white; border: 1px solid #dfe4ec; border-radius: 9px; }")
         plot_layout = QVBoxLayout(plot_panel)
         self.plot_summary = QLabel("No readings yet")
@@ -509,6 +562,9 @@ class WiFiMapperApp(QMainWindow):
         layout.addWidget(self.survey_label)
         layout.addWidget(self.guidance_label)
         layout.addWidget(self.device_label)
+        export = QPushButton("Export CSV")
+        export.clicked.connect(self._save)
+        layout.addWidget(export)
         layout.addStretch()
         return self._scroll_page(content)
 
@@ -570,6 +626,9 @@ class WiFiMapperApp(QMainWindow):
         layout.addWidget(self.survey_label)
         layout.addWidget(self.guidance_label)
         layout.addWidget(self.device_label)
+        export = QPushButton("Export CSV")
+        export.clicked.connect(self._save)
+        layout.addWidget(export)
         layout.addStretch()
         return self._scroll_page(content)
 
@@ -941,6 +1000,29 @@ class WiFiMapperApp(QMainWindow):
         if active != "ALL":
             snapshot = {active: snapshot.get(active, [])}
 
+        all_rows = [row for values in snapshot.values() for row in values]
+        floors = floor_levels(all_rows)
+        selected_floor = self.floor_combo.currentData()
+        if self.floor_combo.count() != len(floors) + 1 or any(
+            self.floor_combo.itemData(index + 1) != floor
+            for index, floor in enumerate(floors)
+        ):
+            self.floor_combo.blockSignals(True)
+            self.floor_combo.clear()
+            self.floor_combo.addItem("All floors", None)
+            for floor in floors:
+                self.floor_combo.addItem(f"Floor at Z = {floor:g} m", floor)
+            index = self.floor_combo.findData(selected_floor)
+            self.floor_combo.setCurrentIndex(max(index, 0))
+            self.floor_combo.blockSignals(False)
+            selected_floor = self.floor_combo.currentData()
+        if selected_floor is not None:
+            snapshot = {
+                bssid: rows_on_floor(rows, selected_floor)
+                for bssid, rows in snapshot.items()
+            }
+            snapshot = {bssid: rows for bssid, rows in snapshot.items() if rows}
+
         self.ax.clear()
         groups, total = [], 0
         for bssid, rows in sorted(snapshot.items()):
@@ -949,16 +1031,27 @@ class WiFiMapperApp(QMainWindow):
                 by_device[row.get("device_id", "USB-ESP")].append(row)
             for device_id, device_rows in sorted(by_device.items()):
                 groups.append((device_id, bssid, device_rows))
-        for index, (device_id, bssid, rows) in enumerate(groups):
+        ap_colors = plt.get_cmap("tab20")
+        if self.plot_mode.currentData() == "aps":
+            for index, (bssid, rows) in enumerate(sorted(snapshot.items())):
+                if rows:
+                    self.ax.scatter(
+                        [row["x"] for row in rows], [row["y"] for row in rows],
+                        [row["z"] for row in rows], color=ap_colors(index % 20), s=48,
+                        label=bssid,
+                    )
+                    total += len(rows)
+        else:
+            rows = all_rows
             if rows:
+                total = len(rows)
+                self._draw_signal_heatmap(rows)
                 self.ax.scatter(
                     [row["x"] for row in rows], [row["y"] for row in rows],
                     [row["z"] for row in rows], c=[row["rssi"] for row in rows],
-                    cmap="turbo", norm=self.norm, s=48,
-                    marker=self.MARKERS[index % len(self.MARKERS)],
-                    label=f"{device_id}: {bssid}",
+                    cmap="RdYlGn", norm=Normalize(vmin=-90, vmax=-40), s=35,
+                    edgecolors="#20242b", linewidths=.55, label="Measured readings",
                 )
-                total += len(rows)
         if self.grid:
             for visited, color in ((False, "gray"), (True, "green")):
                 points = [item["position"] for item in self.grid.waypoints
@@ -980,6 +1073,31 @@ class WiFiMapperApp(QMainWindow):
         self.ax.view_init(elev=27, azim=-55)
         self.plot_summary.setText(f"{total:,} readings · {len(bssids)} access points")
         self.canvas.draw_idle()
+
+    def _draw_signal_heatmap(self, rows):
+        """Render an inverse-distance estimate on each sampled Z plane."""
+        floors = sorted({round(float(row["z"]), 2) for row in rows})
+        norm = Normalize(vmin=-90, vmax=-40)
+        for floor in floors:
+            layer = [row for row in rows if round(float(row["z"]), 2) == floor]
+            if len(layer) < 3:
+                continue
+            points = np.array([[row["x"], row["y"]] for row in layer], dtype=float)
+            values = np.array([row["rssi"] for row in layer], dtype=float)
+            if np.unique(points, axis=0).shape[0] < 3:
+                continue
+            x_grid = np.linspace(points[:, 0].min(), points[:, 0].max(), 24)
+            y_grid = np.linspace(points[:, 1].min(), points[:, 1].max(), 24)
+            xx, yy = np.meshgrid(x_grid, y_grid)
+            queries = np.column_stack((xx.ravel(), yy.ravel()))
+            estimate = interpolate_idw(points.tolist(), values.tolist(), queries.tolist())
+            zz = np.full_like(xx, floor, dtype=float)
+            self.ax.plot_surface(
+                xx, yy, zz, facecolors=plt.get_cmap("RdYlGn")(
+                    norm(np.asarray(estimate).reshape(xx.shape))
+                ),
+                alpha=.58, linewidth=0, shade=False,
+            )
 
     def closeEvent(self, event):
         if self.host_reader:
