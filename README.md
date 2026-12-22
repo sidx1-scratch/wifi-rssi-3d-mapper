@@ -177,12 +177,12 @@ Board package URLs:
 - ESP8266: `https://arduino.esp8266.com/stable/package_esp8266com_index.json`
 - ESP32: `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 
-Prebuilt binaries from the v1.1.0 release can be flashed in the browser. Download the file first, then open [ESP Tool Web](https://espressif.github.io/esptool-js/) and use address `0x00000`:
+Prebuilt binaries from the rolling latest release can be flashed in the browser. Download the file first, then open [ESP Tool Web](https://espressif.github.io/esptool-js/) and use address `0x00000`:
 
-- [ESP8266 binary](https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/v1.1.0/esp8266_scanner.bin)
-- [ESP32 merged binary](https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/v1.1.0/esp32_scanner-merged.bin)
+- [ESP8266 binary](https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/latest/esp8266_scanner.bin)
+- [ESP32 merged binary](https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/latest/esp32_scanner-merged.bin)
 
-Those release binaries predate the faster scan interval. Build from `firmware/` when you want the 200 ms gap and the ESP32 120 ms channel dwell. The optional [project flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/) serves the same release assets.
+The optional [project flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/) serves the same latest release assets.
 
 ### Built assets on every push
 

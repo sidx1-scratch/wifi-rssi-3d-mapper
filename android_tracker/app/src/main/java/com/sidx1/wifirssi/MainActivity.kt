@@ -35,9 +35,23 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.reset).setOnClickListener { tracker.resetOrigin(); xyz = doubleArrayOf(0.0, 0.0, 0.0) }
         findViewById<Button>(R.id.mark).setOnClickListener { if (connected) streamer.sendMark(xyz[0], xyz[1], xyz[2], waypoint.text.toString()) }
         findViewById<Button>(R.id.pause).setOnClickListener { tracking.text = "Survey paused (tracking remains available)" }
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            tracking.text = "Camera permission is required for ARCore tracking"
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+        }
     }
-    override fun onResume() { super.onResume(); if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) tracker.resume() }
+    override fun onResume() {
+        super.onResume()
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            if (!tracker.resume()) tracking.text = "ARCore could not start. Check device support."
+        }
+    }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == CAMERA_REQUEST && grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+            tracking.text = "Camera permission denied. Grant it in app settings to use ARCore tracking."
+        }
+    }
     override fun onPause() { tracker.pause(); super.onPause() }
     override fun onDestroy() { streamer.close(); tracker.close(); super.onDestroy() }
     companion object { private const val CAMERA_REQUEST = 10 }
