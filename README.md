@@ -10,6 +10,7 @@
 
 <img src="wifi_rssi_visualization.png" alt="RSSI Visualization" width="800"/>
 <img width="2683" height="2063" alt="wifi_map_recovered" src="https://github.com/user-attachments/assets/041308ca-11fe-42b6-8fa6-7de52aaa9e80" />
+(a fully recovered image using the tool)
 
 
 Use the computer you already have, or add an ESP8266, ESP32, or an Android phone later. Nothing below the first section is required to collect a map.
