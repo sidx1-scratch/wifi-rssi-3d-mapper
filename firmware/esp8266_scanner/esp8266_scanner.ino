@@ -18,7 +18,7 @@
 static const bool ENABLE_WIFI = false;
 static const bool SINGLE_CHANNEL_SCAN = false;
 static const uint8_t SCAN_CHANNEL = 1;
-static const unsigned long SCAN_INTERVAL_MS = 7000; // 150 ms is hardware/driver dependent
+static const unsigned long SCAN_INTERVAL_MS = 200; // gap after a sweep; the radio time dominates
 static const char WIFI_SSID[] = "CHANGE_ME";
 static const char WIFI_PASSWORD[] = "CHANGE_ME";
 static const char DEVICE_ID[] = "ESP8266-01";
@@ -36,6 +36,7 @@ void setup() {
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);
   delay(100);
 
   if (ENABLE_WIFI) {

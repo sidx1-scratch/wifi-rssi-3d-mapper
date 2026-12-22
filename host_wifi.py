@@ -114,7 +114,7 @@ def scan_networks(system=None):
             raise RuntimeError("Computer Wi-Fi scanning on Linux requires NetworkManager (nmcli).")
         return parse_nmcli(_run([
             "nmcli", "--terse", "--escape", "yes", "--fields",
-            "BSSID,SSID,CHAN,SIGNAL", "device", "wifi", "list", "--rescan", "yes",
+            "BSSID,SSID,CHAN,SIGNAL", "device", "wifi", "list", "--rescan", "auto",
         ]))
     if system == "windows":
         return parse_netsh(_run(["netsh", "wlan", "show", "networks", "mode=bssid"]))

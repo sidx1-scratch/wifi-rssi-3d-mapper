@@ -18,7 +18,8 @@
 static const bool ENABLE_WIFI = false;
 static const bool SINGLE_CHANNEL_SCAN = false;
 static const uint8_t SCAN_CHANNEL = 1;
-static const unsigned long SCAN_INTERVAL_MS = 7000; // 150 ms is hardware/driver dependent
+static const unsigned long SCAN_INTERVAL_MS = 200; // gap after a sweep; the radio time dominates
+static const uint32_t DWELL_MS_PER_CHANNEL = 120;
 static const char WIFI_SSID[] = "CHANGE_ME";
 static const char WIFI_PASSWORD[] = "CHANGE_ME";
 static const char DEVICE_ID[] = "ESP32-01";
@@ -35,6 +36,7 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
+  WiFi.setSleep(false);
   delay(100);
 
   if (ENABLE_WIFI) {
@@ -56,10 +58,10 @@ void loop() {
   if (now - lastScan >= SCAN_INTERVAL_MS) {
     lastScan = now;
 
-    // Synchronous scan (all channels, passive).
+    // Active scan. 120 ms/channel hears typical 100 ms beacons without the old 300 ms dwell.
     int found = SINGLE_CHANNEL_SCAN
-      ? WiFi.scanNetworks(false, false, false, SCAN_CHANNEL)
-      : WiFi.scanNetworks(false, false);
+      ? WiFi.scanNetworks(false, false, false, DWELL_MS_PER_CHANNEL, SCAN_CHANNEL)
+      : WiFi.scanNetworks(false, false, false, DWELL_MS_PER_CHANNEL);
 
     if (ENABLE_WIFI && WiFi.status() == WL_CONNECTED) {
       udp.beginPacket(DESTINATION_PC, DESTINATION_PORT);

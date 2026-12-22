@@ -206,7 +206,7 @@ class SerialReader:
 class HostWifiReader:
     """Poll the computer's own Wi-Fi adapter without an ESP device."""
 
-    def __init__(self, on_scan, on_error, interval=5):
+    def __init__(self, on_scan, on_error, interval=0.25):
         self.on_scan, self.on_error = on_scan, on_error
         self.interval = interval
         self.stop_event = threading.Event()
@@ -458,6 +458,14 @@ class WiFiMapperApp(QMainWindow):
         self.host_hint.setWordWrap(True)
         self.host_hint.setObjectName("muted")
         source_layout.addWidget(self.host_hint)
+        self.host_interval = QDoubleSpinBox()
+        self.host_interval.setRange(0, 30)
+        self.host_interval.setDecimals(2)
+        self.host_interval.setSingleStep(0.25)
+        self.host_interval.setValue(0.25)
+        self.host_interval.setSuffix(" s")
+        source_layout.addWidget(QLabel("Pause after each computer scan"))
+        source_layout.addWidget(self.host_interval)
         form.addWidget(source_box)
 
         position_box = QGroupBox("Measurement position (metres)")
@@ -492,8 +500,14 @@ class WiFiMapperApp(QMainWindow):
         filter_form.addRow("Floor", self.floor_combo)
         self._register_visual_controls(self.ap_combo, self.plot_mode, self.floor_combo)
         save_btn = QPushButton("Export CSV")
+        figure_btn = QPushButton("Export survey figure")
+        figure_btn.clicked.connect(self._export_figure)
+        recover_btn = QPushButton("Recover readings from dump")
+        recover_btn.clicked.connect(self._recover_dump)
         save_btn.clicked.connect(self._save)
         filter_form.addRow(save_btn)
+        filter_form.addRow(figure_btn)
+        filter_form.addRow(recover_btn)
         form.addWidget(filter_box)
         form.addStretch()
 
@@ -768,6 +782,7 @@ class WiFiMapperApp(QMainWindow):
         self.host_reader = HostWifiReader(
             lambda readings: self.bridge.host_scan.emit(readings),
             lambda error: self.bridge.host_error.emit(error),
+            interval=self.host_interval.value(),
         )
         self.host_reader.start()
         self.source_combo.setEnabled(False)
@@ -1079,6 +1094,57 @@ class WiFiMapperApp(QMainWindow):
             if not path.lower().endswith(".csv"):
                 path += ".csv"
             self.statusBar().showMessage(f"Saved {save_csv(snapshot, path)}")
+
+    def _export_figure(self):
+        from plot_csv import save_figure
+
+        snapshot = self._snapshot()
+        if not any(snapshot.values()):
+            csv_path, _ = QFileDialog.getOpenFileName(
+                self, "Survey CSV", "wifi_map.csv", "CSV files (*.csv)"
+            )
+            if not csv_path:
+                return
+        else:
+            csv_path = save_csv(snapshot, "wifi_map_autosave.csv")
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "Export survey figure", "wifi_rssi_visualization.png", "PNG images (*.png)"
+        )
+        if not out_path:
+            return
+        if not out_path.lower().endswith(".png"):
+            out_path += ".png"
+        try:
+            saved = save_figure(csv_path, out_path)
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.critical(self, "Could not export figure", str(exc))
+            return
+        self.statusBar().showMessage(f"Saved figure {saved}")
+
+    def _recover_dump(self):
+        from recover_csv import recover_dump
+
+        dump_path, _ = QFileDialog.getOpenFileName(
+            self, "Memory or core dump", str(Path.home()), "All files (*)"
+        )
+        if not dump_path:
+            return
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "Recovered readings", "wifi_map_recovered.csv", "CSV files (*.csv)"
+        )
+        if not out_path:
+            return
+        if not out_path.lower().endswith(".csv"):
+            out_path += ".csv"
+        try:
+            count, kind = recover_dump(dump_path, out_path)
+        except OSError as exc:
+            QMessageBox.critical(self, "Could not read dump", str(exc))
+            return
+        if count == 0:
+            QMessageBox.information(self, "Nothing recovered", "No Wi-Fi readings were found in that file.")
+            return
+        self.statusBar().showMessage(f"Recovered {count} {kind} rows to {out_path}")
 
     def _open_live_map(self):
         self._plot_force = True

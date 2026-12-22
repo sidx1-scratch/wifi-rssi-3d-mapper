@@ -22,8 +22,6 @@ from collections import defaultdict
 from pathlib import Path
 
 try:
-    import matplotlib
-    matplotlib.use("Agg")  # headless
     import matplotlib.pyplot as plt
     from matplotlib.colors import Normalize
     import numpy as np
@@ -47,21 +45,21 @@ def load_csv(path):
     return data
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Plot wifi_map.csv data.")
-    ap.add_argument("--csv", default="wifi_map.csv", help="Input CSV file")
-    ap.add_argument("--out", default="wifi_rssi_visualization.png",
-                    help="Output PNG path")
-    args = ap.parse_args()
-
-    csv_path = Path(args.csv)
+def save_figure(csv_path, out_path):
+    """Write the four-panel survey figure and return the output path."""
+    csv_path = Path(csv_path)
+    out_path = Path(out_path)
     if not csv_path.exists():
-        sys.exit(f"File not found: {csv_path}")
-
+        raise FileNotFoundError(csv_path)
     d = load_csv(csv_path)
+    out = _render(d, out_path)
+    return str(out.resolve())
+
+
+def _render(d, out_path):
     n = len(d["bssid"])
     if n == 0:
-        sys.exit("CSV is empty.")
+        raise ValueError("CSV is empty.")
 
     xs = np.array(d["x_m"])
     ys = np.array(d["y_m"])
@@ -143,9 +141,27 @@ def main():
     ax4.grid(True, alpha=0.3)
 
     fig.tight_layout(rect=[0, 0, 1, 0.95])
-    out = Path(args.out)
+    out = Path(out_path)
     fig.savefig(out, dpi=150, bbox_inches="tight")
-    print(f"Saved → {out.resolve()}")
+    plt.close(fig)
+    return out
+
+
+def main():
+    import matplotlib
+    matplotlib.use("Agg", force=False)
+    ap = argparse.ArgumentParser(description="Plot wifi_map.csv data.")
+    ap.add_argument("--csv", default="wifi_map.csv", help="Input CSV file")
+    ap.add_argument("--out", default="wifi_rssi_visualization.png",
+                    help="Output PNG path")
+    args = ap.parse_args()
+    try:
+        saved = save_figure(args.csv, args.out)
+    except FileNotFoundError:
+        sys.exit(f"File not found: {args.csv}")
+    except ValueError as exc:
+        sys.exit(str(exc))
+    print(f"Saved → {saved}")
 
 
 if __name__ == "__main__":
