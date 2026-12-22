@@ -13,7 +13,7 @@
 (a fully recovered image using the tool)
 
 
-Use the computer you already have, or add an ESP8266, ESP32, or an Android phone later. Nothing below the first section is required to collect a map.
+## Use the computer you already have, or add an ESP8266, ESP32, or an Android phone later. Nothing below the first section is required to collect a map.
 
 </div>
 
