@@ -56,7 +56,7 @@ python wifi_scanner.py
 
 The window opens on **Computer Wi-Fi adapter**. Press **Start computer scan**. Pick a corner of the room as `(0, 0, 0)`, type the metres you walked into **X / Y / Z**, and press **Mark position** before each new spot.
 
-On Linux this uses NetworkManager (`nmcli`). On Windows it uses `netsh`. On macOS it uses the `airport` utility. Those tools sometimes report a percentage instead of dBm; the app converts that to an approximate dBm value, so computer readings are not identical to ESP readings. A scan can also fail while the adapter is off, shared as a hotspot, or blocked by an OS permission.
+On Linux this uses NetworkManager (`nmcli`), and falls back to plain `iw` when NetworkManager is not installed (`iw` scans need administrator rights). On Windows it uses `netsh`. On macOS it uses the `airport` utility. With more than one Wi-Fi adapter the app asks each one in turn and keeps the first that hears something. Those tools sometimes report a percentage instead of dBm; the app converts that to an approximate dBm value, so computer readings are not identical to ESP readings. The status bar describes every sweep — how many access points, from how many networks, on which adapter — or why the list came back empty. A scan can also fail while the adapter is off, shared as a hotspot, or blocked by an OS permission.
 
 ---
 
@@ -109,18 +109,18 @@ One scan is one full radio sweep, not three quick samples inside a single sweep.
 ### Pictures from a CSV
 
 ```bash
-python plot_csv.py
-python plot_csv.py --csv mydata.csv --out out.png
+python wifi_scanner.py plot
+python wifi_scanner.py plot --csv mydata.csv --out out.png
 ```
 
 The PNG has a 3D scatter, the signal-strength heat-map, a histogram per access point, signal versus time, a mean-RSSI bar chart per access point, and the access-point positions on a top-down map. The same function runs from **Export survey figure**.
 
 ### If a session dies
 
-`wifi_map_autosave.csv` is the normal checkpoint. `recover_csv.py` is only for a crash dump, when that file was never written:
+`wifi_map_autosave.csv` is the normal checkpoint. The recover command is only for a crash dump, when that file was never written:
 
 ```bash
-python recover_csv.py path/to/dump --out wifi_map_recovered.csv
+python wifi_scanner.py recover path/to/dump --out wifi_map_recovered.csv
 ```
 
 It keeps full `bssid,x,y,z,channel,rssi,timestamp` rows when they are still in the dump, otherwise ESP lines of the form `AP,bssid,channel,rssi`, otherwise a list of BSSIDs with the other columns empty. It does not scan Wi-Fi.
@@ -129,20 +129,18 @@ It keeps full `bssid,x,y,z,channel,rssi,timestamp` rows when they are still in t
 
 ```
 wifi-rssi-3d-mapper/
-├── wifi_scanner.py          # Desktop app
-├── host_wifi.py             # nmcli / netsh / airport
-├── plot_csv.py              # CSV → PNG
-├── recover_csv.py           # Dump → CSV
-├── protocol.py              # UDP packet encode/decode
-├── survey.py                # Grids, guidance, IDW
+├── wifi_scanner.py          # Everything Python: GUI, scanners, tools (see below)
 ├── .github/workflows/       # Web flasher deploy, release-asset builds
 ├── requirements.txt
 ├── wifi_map.csv             # Sample readings
 ├── firmware/esp8266_scanner/
 ├── firmware/esp32_scanner/
 ├── android_tracker/         # Optional ARCore phone app
+├── tests/                   # Unit tests for the Python side
 └── web_flasher/             # Optional browser flasher
 ```
+
+`wifi_scanner.py` holds the whole Python side so there are no local imports to chase: the GUI, the UDP vocabulary shared with the phone, the computer Wi-Fi scanners (`nmcli` / `netsh` / `airport` / `iw`), the survey maths (grids, guidance, IDW), and both command-line tools (`plot`, `recover`). It is a single file by design; the Android app, the firmware, and the web flasher are separate projects.
 
 A normal export has seven columns: `bssid`, `x_m`, `y_m`, `z_m`, `channel`, `rssi_dbm`, `unix_time`. Device id, mode, and position source are added only when the reading did not come from a plain USB ESP, and an `ssid` column is added when the scanner reported the network name. Older CSVs still load.
 
@@ -153,9 +151,9 @@ The same file then carries two more blocks, each preceded by a blank line and a 
 | `# access_points` | One row per access point: `ssid`, channel, reading and position counts, device count, floors, mean/min/max RSSI, first and last seen, and the centroid |
 | `# heatmap` | The inverse-distance grid behind the live heat-map: `floor_z`, `x_m`, `y_m`, `est_rssi_dbm` |
 
-`plot_csv.py` reads all three blocks and falls back to recomputing them when an older CSV only has readings.
+The `plot` command reads all three blocks and falls back to recomputing them when an older CSV only has readings.
 
-The included [`wifi_map.csv`](wifi_map.csv) has about 2900 readings from 12 access points. It is enough to try `plot_csv.py` before you collect your own.
+The included [`wifi_map.csv`](wifi_map.csv) has about 2900 readings from 12 access points. It is enough to try `python wifi_scanner.py plot --csv wifi_map.csv` before you collect your own.
 
 ---
 
@@ -284,6 +282,12 @@ Firmware still has to be compiled with the matching ESP8266 or ESP32 core; flash
 ## Contributing
 
 Pull requests and issue reports are welcome, including notes from hardware this repo has not been run on.
+
+The Python side has unit tests covering the CSV export and figure, the survey maths, and each computer scanner's output parsing:
+
+```bash
+python -m unittest discover -s tests
+```
 
 ## License
 

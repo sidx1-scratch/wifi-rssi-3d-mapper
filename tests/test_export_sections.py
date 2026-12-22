@@ -3,8 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plot_csv import load_csv, load_sections, save_figure
-from wifi_scanner import access_point_rows, heatmap_rows, save_csv
+from wifi_scanner import (
+    access_point_rows, heatmap_rows, load_csv, load_sections, save_csv,
+    save_figure,
+)
 
 
 def sample_snapshot():
