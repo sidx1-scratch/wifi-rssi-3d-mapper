@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from host_wifi import scan_networks
 from protocol import decode_packet, encode_packet, make_packet
 from survey import (
-    WaypointGrid, floor_levels, fresh, guidance, interpolate_idw,
+    WaypointGrid, floor_levels, fresh, guidance,
     rows_on_floor, valid_position,
 )
 
@@ -258,6 +258,29 @@ def save_csv(snapshot, path="wifi_map.csv"):
     return str(output.resolve())
 
 
+def idw_estimates(points, values, queries, power=2, min_distance=0.08):
+    """Inverse-distance weights via NumPy broadcasting.
+
+    ``points`` is (N, 2), ``queries`` is (M, 2). Squared distances use
+    ``np.sum((points[:, None, :] - queries[None, :, :]) ** 2, axis=2)``.
+    """
+    points = np.asarray(points, dtype=float)
+    values = np.asarray(values, dtype=float)
+    queries = np.asarray(queries, dtype=float)
+    if points.size == 0 or queries.size == 0:
+        return np.zeros(queries.shape[0], dtype=float)
+    dist = np.sqrt(np.sum((points[:, None, :] - queries[None, :, :]) ** 2, axis=2))
+    exact = dist < min_distance
+    weights = 1.0 / np.maximum(dist, min_distance) ** power
+    estimate = (weights * values[:, None]).sum(axis=0) / weights.sum(axis=0)
+    if exact.any():
+        counts = exact.sum(axis=0)
+        summed = np.where(exact, values[:, None], 0.0).sum(axis=0)
+        has_exact = counts > 0
+        estimate = np.where(has_exact, summed / np.maximum(counts, 1), estimate)
+    return estimate
+
+
 class UiBridge(QObject):
     packet = Signal(object, object)
     host_scan = Signal(object)
@@ -283,6 +306,8 @@ class WiFiMapperApp(QMainWindow):
         self.visual_control_sets = []
         self.survey_state = "Idle"
         self.confirmed_events = set()
+        self._last_plot_mono = 0.0
+        self._plot_force = False
         self.bridge = UiBridge()
         self.bridge.packet.connect(self._packet)
         self.bridge.host_scan.connect(self._host_scan)
@@ -352,6 +377,7 @@ class WiFiMapperApp(QMainWindow):
         self.tabs.addTab(self._build_map_page(), "Live map")
         self.tabs.addTab(self._build_survey_page(), "Android survey")
         self.tabs.addTab(self._build_local_survey_page(), "No Android survey")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         outer.addWidget(self.tabs)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
@@ -667,7 +693,7 @@ class WiFiMapperApp(QMainWindow):
         hint.setObjectName("muted")
         form.addRow(hint)
         show_map = QPushButton("Open Live map")
-        show_map.clicked.connect(lambda: self.tabs.setCurrentIndex(0))
+        show_map.clicked.connect(self._open_live_map)
         form.addRow(show_map)
         layout.addWidget(box)
 
@@ -953,9 +979,13 @@ class WiFiMapperApp(QMainWindow):
                 or self.auto_mode.currentData() != "mobile"):
             return
         self.auto_readings_at_waypoint += 1
+        waypoint_finished = False
         if self.auto_readings_at_waypoint >= self.auto_reads.value():
             self.auto_readings_at_waypoint = 0
             self.auto_waypoint_index += 1
+            waypoint_finished = True
+        if waypoint_finished:
+            self._autosave_checkpoint()
         if self.auto_waypoint_index >= len(self.grid.waypoints):
             self._state("Complete")
         else:
@@ -1050,7 +1080,44 @@ class WiFiMapperApp(QMainWindow):
                 path += ".csv"
             self.statusBar().showMessage(f"Saved {save_csv(snapshot, path)}")
 
+    def _open_live_map(self):
+        self._plot_force = True
+        if self.tabs.currentIndex() != 0:
+            self.tabs.setCurrentIndex(0)
+        else:
+            self._update_plot()
+
+    def _on_tab_changed(self, index):
+        if index == 0:
+            self._plot_force = True
+            self._update_plot()
+
+    def _scan_active(self):
+        return bool(self.host_reader or self.reader) or self.survey_state == "Running"
+
+    def _autosave_checkpoint(self):
+        snapshot = self._snapshot()
+        if not any(snapshot.values()):
+            return
+        try:
+            path = save_csv(snapshot, "wifi_map_autosave.csv")
+        except OSError as exc:
+            self.statusBar().showMessage(f"Checkpoint failed: {exc}")
+            return
+        self.statusBar().showMessage(f"Checkpoint saved {path}")
+
     def _update_plot(self, *_):
+        if not getattr(self, "canvas", None) or not self.canvas.isVisible():
+            return
+        now = time.monotonic()
+        if (
+            not self._plot_force
+            and self._scan_active()
+            and now - self._last_plot_mono < 2.0
+        ):
+            return
+        self._plot_force = False
+        self._last_plot_mono = now
         snapshot = self._snapshot()
         active = self.ap_combo.currentData()
         bssids = sorted(snapshot)
@@ -1162,7 +1229,7 @@ class WiFiMapperApp(QMainWindow):
             y_grid = np.linspace(points[:, 1].min(), points[:, 1].max(), 24)
             xx, yy = np.meshgrid(x_grid, y_grid)
             queries = np.column_stack((xx.ravel(), yy.ravel()))
-            estimate = interpolate_idw(points.tolist(), values.tolist(), queries.tolist())
+            estimate = idw_estimates(points, values, queries)
             zz = np.full_like(xx, floor, dtype=float)
             self.ax.plot_surface(
                 xx, yy, zz, facecolors=plt.get_cmap("RdYlGn")(
