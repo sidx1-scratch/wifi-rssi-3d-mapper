@@ -1,0 +1,113 @@
+name: Build release assets
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to upload the assets to (blank = the rolling 'latest' release)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-assets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: ESP8266 and ESP32 firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install board cores
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls \
+            https://arduino.esp8266.com/stable/package_esp8266com_index.json \
+            https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp8266:esp8266@3.1.2
+          arduino-cli core install esp32:esp32@3.3.12
+
+      - name: Build ESP8266 scanner
+        run: |
+          arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 \
+            --export-binaries --build-path build/esp8266 firmware/esp8266_scanner
+          cp build/esp8266/esp8266_scanner.ino.bin esp8266_scanner.bin
+
+      - name: Build ESP32 merged binary
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32 \
+            --export-binaries --build-path build/esp32 firmware/esp32_scanner
+          cp build/esp32/esp32_scanner.ino.merged.bin esp32_scanner-merged.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-binaries
+          path: |
+            esp8266_scanner.bin
+            esp32_scanner-merged.bin
+
+  android:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        run: |
+          gradle -p android_tracker assembleDebug --console=plain
+          cp android_tracker/app/build/outputs/apk/debug/app-debug.apk \
+            wifi-rssi-3d-mapper-android-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: wifi-rssi-3d-mapper-android-debug.apk
+
+  publish:
+    name: Upload assets to a release
+    needs: [firmware, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.release_tag || 'latest' }}
+    steps:
+      - uses: actions/download-artifact@v4
+
+      - name: Create the release if it does not exist yet
+        run: |
+          if ! gh release view "$TARGET" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TARGET" --repo "${{ github.repository }}" \
+              --title "Latest build" --latest \
+              --notes "Automatic build of ${GITHUB_SHA::7} on $(date -u '+%Y-%m-%d %H:%M UTC')."
+          fi
+
+      - name: Attach the built files
+        run: |
+          gh release upload "$TARGET" --repo "${{ github.repository }}" --clobber \
+            firmware-binaries/esp8266_scanner.bin \
+            firmware-binaries/esp32_scanner-merged.bin \
+            android-debug-apk/wifi-rssi-3d-mapper-android-debug.apk
+          gh release edit "$TARGET" --repo "${{ github.repository }}" \
+            --notes "Automatic build of ${GITHUB_SHA::7} on $(date -u '+%Y-%m-%d %H:%M UTC') from \`${GITHUB_REF_NAME}\`."

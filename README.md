@@ -65,7 +65,7 @@ Open the **No Android survey** tab if you are carrying the computer or an ESP yo
 2. Choose **Mobile — follow generated waypoints**.
 3. Set **Scans at each waypoint**. The default is 3. The survey stays on that coordinate until that many full sweeps finish, then moves to the next point.
 4. Press **Start**. Follow the on-screen coordinate. Each finished waypoint is written to `wifi_map_autosave.csv` in the working directory, so a sleep, a driver stall, or a closed window does not wipe the walk.
-5. Press **Export CSV** when you want a copy under another name. Press **Export survey figure** for the four-panel PNG.
+5. Press **Export CSV** when you want a copy under another name. Press **Export survey figure** for the six-panel PNG.
 
 **Open Live map** switches to the 3D view. The map redraws only while that tab is visible, and at most about twice a second during a scan, so the window stays responsive on a long walk. Coverage is a translucent inverse-distance surface; measured samples stay as outlined markers.
 
@@ -83,8 +83,8 @@ The same waypoint counter is used with an ESP or a phone. The computer does not 
 | **Serial port / baud** | USB ESP. Baud stays `115200`. **Refresh ports** rescans |
 | **X, Y, Z / Mark position** | Where the next USB reading is stored, in metres |
 | **Filter / Floor / Visualization** | One access point, one floor, or the heatmap versus per-AP markers. The same controls exist on the survey tabs |
-| **Export CSV** | All readings collected this session |
-| **Export survey figure** | Four-panel PNG of the current session, or of a CSV you pick when the session is empty |
+| **Export CSV** | All readings collected this session, plus the access-point summary and the heat-map grid |
+| **Export survey figure** | Six-panel PNG of the current session, or of a CSV you pick when the session is empty |
 | **Recover readings from dump** | Salvage rows from a core dump or memory image |
 
 ### How fast a “scan” is
@@ -101,7 +101,7 @@ python plot_csv.py
 python plot_csv.py --csv mydata.csv --out out.png
 ```
 
-The PNG has a 3D scatter, a top-down mean per (X, Y), a histogram per access point, and signal versus time. The same function runs from **Export survey figure**.
+The PNG has a 3D scatter, the signal-strength heat-map, a histogram per access point, signal versus time, a mean-RSSI bar chart per access point, and the access-point positions on a top-down map. The same function runs from **Export survey figure**.
 
 ### If a session dies
 
@@ -123,6 +123,7 @@ wifi-rssi-3d-mapper/
 ├── recover_csv.py           # Dump → CSV
 ├── protocol.py              # UDP packet encode/decode
 ├── survey.py                # Grids, guidance, IDW
+├── .github/workflows/       # Web flasher deploy, release-asset builds
 ├── requirements.txt
 ├── wifi_map.csv             # Sample readings
 ├── firmware/esp8266_scanner/
@@ -131,7 +132,16 @@ wifi-rssi-3d-mapper/
 └── web_flasher/             # Optional browser flasher
 ```
 
-A normal export has seven columns: `bssid`, `x_m`, `y_m`, `z_m`, `channel`, `rssi_dbm`, `unix_time`. Device id, mode, and position source are added only when the reading did not come from a plain USB ESP. Older CSVs still load.
+A normal export has seven columns: `bssid`, `x_m`, `y_m`, `z_m`, `channel`, `rssi_dbm`, `unix_time`. Device id, mode, and position source are added only when the reading did not come from a plain USB ESP, and an `ssid` column is added when the scanner reported the network name. Older CSVs still load.
+
+The same file then carries two more blocks, each preceded by a blank line and a `# section` marker:
+
+| Block | Contents |
+|---|---|
+| `# access_points` | One row per access point: `ssid`, channel, reading and position counts, device count, floors, mean/min/max RSSI, first and last seen, and the centroid |
+| `# heatmap` | The inverse-distance grid behind the live heat-map: `floor_z`, `x_m`, `y_m`, `est_rssi_dbm` |
+
+`plot_csv.py` reads all three blocks and falls back to recomputing them when an older CSV only has readings.
 
 The included [`wifi_map.csv`](wifi_map.csv) has about 2900 readings from 12 access points. It is enough to try `plot_csv.py` before you collect your own.
 
@@ -170,6 +180,10 @@ Prebuilt binaries from the v1.1.0 release can be flashed in the browser. Downloa
 - [ESP32 merged binary](https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/v1.1.0/esp32_scanner-merged.bin)
 
 Those release binaries predate the faster scan interval. Build from `firmware/` when you want the 200 ms gap and the ESP32 120 ms channel dwell. The optional [project flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/) serves the same release assets.
+
+### Built assets on every push
+
+Every push to `main` runs the **Build release assets** workflow (`.github/workflows/build-assets.yml`). It compiles `esp8266_scanner.bin` (ESP8266 core 3.1.2, NodeMCU 1.0), `esp32_scanner-merged.bin` (ESP32 core 3.3.12, ESP32 Dev Module), and `wifi-rssi-3d-mapper-android-debug.apk` (JDK 17, Gradle 8.7, SDK 35), stores all three as downloadable artifacts on the run, and replaces them on the rolling `latest` release, whose notes name the commit they came from. Your existing release tags are left alone. Run the workflow by hand from the Actions tab and fill in a release tag to put the same three files on that release instead.
 
 Terminal equivalents, with `<PORT>` such as `/dev/ttyUSB0`, `/dev/cu.usbserial-0001`, or `COM3`:
 

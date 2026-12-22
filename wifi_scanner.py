@@ -233,7 +233,69 @@ class HostWifiReader:
                     last_error = error
             self.stop_event.wait(self.interval)
 
+def access_point_rows(snapshot):
+    """Summarise every access point for the CSV export."""
+    rows = []
+    for bssid in sorted(snapshot):
+        readings = snapshot[bssid]
+        if not readings:
+            continue
+        rssis = [row["rssi"] for row in readings]
+        channels = [row.get("channel") for row in readings
+                    if row.get("channel") not in (None, "")]
+        ssids = [row.get("ssid") for row in readings if row.get("ssid")]
+        positions = {(row["x"], row["y"], row["z"]) for row in readings}
+        devices = {row.get("device_id", "USB-ESP") for row in readings}
+        floors = sorted({round(float(row["z"]), 2) for row in readings})
+        rows.append({
+            "bssid": bssid,
+            "ssid": ssids[-1] if ssids else "",
+            "channel": max(set(channels), key=channels.count) if channels else "",
+            "readings": len(readings),
+            "positions": len(positions),
+            "devices": len(devices),
+            "floors": ";".join(f"{level:g}" for level in floors),
+            "mean_rssi_dbm": round(sum(rssis) / len(rssis), 1),
+            "min_rssi_dbm": min(rssis),
+            "max_rssi_dbm": max(rssis),
+            "first_seen": min(row["timestamp"] for row in readings),
+            "last_seen": max(row["timestamp"] for row in readings),
+            "x_m": round(sum(row["x"] for row in readings) / len(readings), 3),
+            "y_m": round(sum(row["y"] for row in readings) / len(readings), 3),
+            "z_m": round(sum(row["z"] for row in readings) / len(readings), 3),
+        })
+    return rows
+
+
+def heatmap_rows(snapshot, steps=24):
+    """IDW heat-map grid per floor, matching the live heat-map view."""
+    readings = [row for values in snapshot.values() for row in values]
+    rows = []
+    for floor in sorted({round(float(row["z"]), 2) for row in readings}):
+        layer = [row for row in readings if round(float(row["z"]), 2) == floor]
+        if len(layer) < 3:
+            continue
+        points = np.array([[row["x"], row["y"]] for row in layer], dtype=float)
+        values = np.array([row["rssi"] for row in layer], dtype=float)
+        if np.unique(points, axis=0).shape[0] < 3:
+            continue
+        x_grid = np.linspace(points[:, 0].min(), points[:, 0].max(), steps)
+        y_grid = np.linspace(points[:, 1].min(), points[:, 1].max(), steps)
+        xx, yy = np.meshgrid(x_grid, y_grid)
+        queries = np.column_stack((xx.ravel(), yy.ravel()))
+        for (x, y), estimate in zip(queries, idw_estimates(points, values, queries)):
+            rows.append({"floor_z": floor, "x_m": round(float(x), 4),
+                         "y_m": round(float(y), 4),
+                         "est_rssi_dbm": round(float(estimate), 1)})
+    return rows
+
+
 def save_csv(snapshot, path="wifi_map.csv"):
+    """Write readings plus the access-point summary and heat-map grid.
+
+    The readings block comes first so older readers keep working; the derived
+    blocks follow after a blank line and a ``# section`` marker.
+    """
     rows = [row for values in snapshot.values() for row in values]
     output = Path(path)
     extended = any(
@@ -242,7 +304,10 @@ def save_csv(snapshot, path="wifi_map.csv"):
         or row.get("position_source") not in (None, "serial", "manual")
         for row in rows
     )
+    named = any(row.get("ssid") for row in rows)
     fields = ["bssid", "x_m", "y_m", "z_m", "channel", "rssi_dbm", "unix_time"]
+    if named:
+        fields.append("ssid")
     if extended:
         fields += ["device_id", "device_mode", "position_source"]
     with output.open("w", newline="", encoding="utf-8") as handle:
@@ -251,10 +316,24 @@ def save_csv(snapshot, path="wifi_map.csv"):
         for row in rows:
             values = [row["bssid"], row["x"], row["y"], row["z"],
                       row["channel"], row["rssi"], row["timestamp"]]
+            if named:
+                values.append(row.get("ssid", ""))
             if extended:
                 values += [row.get("device_id", "USB-ESP"), row.get("mode", "mobile"),
                            row.get("position_source", "manual")]
             writer.writerow(values)
+        ap_rows = access_point_rows(snapshot)
+        if ap_rows:
+            handle.write("\n# access_points\n")
+            ap_writer = csv.DictWriter(handle, fieldnames=list(ap_rows[0]))
+            ap_writer.writeheader()
+            ap_writer.writerows(ap_rows)
+        heat_rows = heatmap_rows(snapshot)
+        if heat_rows:
+            handle.write("\n# heatmap\n")
+            heat_writer = csv.DictWriter(handle, fieldnames=list(heat_rows[0]))
+            heat_writer.writeheader()
+            heat_writer.writerows(heat_rows)
     return str(output.resolve())
 
 
@@ -799,7 +878,7 @@ class WiFiMapperApp(QMainWindow):
                 "bssid": reading["bssid"], "x": position[0], "y": position[1],
                 "z": position[2], "channel": reading["channel"], "rssi": reading["rssi"],
                 "timestamp": stamp, "device_id": "COMPUTER-WIFI", "mode": "host",
-                "position_source": "computer-wifi",
+                "position_source": "computer-wifi", "ssid": reading.get("ssid", ""),
             })
         self.statusBar().showMessage(
             f"Computer Wi-Fi: captured {len(readings)} access points at "
@@ -901,17 +980,19 @@ class WiFiMapperApp(QMainWindow):
         rows = []
         for ap in packet["aps"]:
             try:
-                rows.append((str(ap["bssid"]).upper(), int(ap["channel"]), int(ap["rssi"])))
+                rows.append((str(ap["bssid"]).upper(), int(ap["channel"]),
+                             int(ap["rssi"]), str(ap.get("ssid", "") or "")))
             except (KeyError, TypeError, ValueError):
                 continue
         if not valid_position(position):
             return
         stamp = packet.get("_received_ms", int(time.time() * 1000)) / 1000.0
-        for bssid, channel, rssi in rows:
+        for bssid, channel, rssi, ssid in rows:
             self.wireless_measurements[bssid].append({
                 "bssid": bssid, "x": position[0], "y": position[1], "z": position[2],
                 "channel": channel, "rssi": rssi, "timestamp": stamp,
                 "device_id": device_id, "mode": mode, "position_source": source,
+                "ssid": ssid,
             })
 
     def _grid(self):
