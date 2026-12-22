@@ -59,6 +59,16 @@ def guess_best_port():
     return ports[0].device if ports else None
 
 
+def local_ip_address():
+    """Best-effort LAN address of this computer, for the phone app to dial."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("8.8.8.8", 80))
+            return probe.getsockname()[0] or "127.0.0.1"
+    except OSError:
+        return "127.0.0.1"
+
+
 class UdpReceiver:
     """Non-blocking receiver for phone position and multi-ESP packets."""
 
@@ -377,12 +387,16 @@ class WiFiMapperApp(QMainWindow):
         self.setMinimumSize(980, 650)
         self.reader = self.udp = self.host_reader = None
         self.position = None
+        self.position_packet = None
+        self.phone_address = None
+        self.phone_last_seen = 0.0
         self.grid = self.target = None
         self.auto_waypoint_index = 0
         self.auto_readings_at_waypoint = 0
         self.wireless_measurements = defaultdict(list)
         self.device_configs = {}
         self.visual_control_sets = []
+        self.status_blocks = []
         self.survey_state = "Idle"
         self.confirmed_events = set()
         self._last_plot_mono = 0.0
@@ -396,6 +410,7 @@ class WiFiMapperApp(QMainWindow):
         self.refresh_ports()
         self.plot_timer = QTimer(self)
         self.plot_timer.timeout.connect(self._update_plot)
+        self.plot_timer.timeout.connect(self._update_connection_status)
         self.plot_timer.start(1000)
 
     def _build_ui(self):
@@ -404,6 +419,9 @@ class WiFiMapperApp(QMainWindow):
             QFrame#header { background: #ffffff; border-bottom: 1px solid #dfe4ec; }
             QLabel#title { font-size: 22px; font-weight: 700; color: #14213d; }
             QLabel#subtitle, QLabel#muted { color: #657187; }
+            QLabel#waypoint { font-size: 30px; font-weight: 800; color: #2558c7; }
+            QLabel#status { font-size: 20px; font-weight: 700; }
+            QLabel#endpoint { font-size: 17px; font-weight: 700; color: #14213d; }
             QGroupBox { background: #ffffff; border: 1px solid #dfe4ec; border-radius: 9px;
                         margin-top: 12px; padding: 14px 12px 12px; font-weight: 600; }
             QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }
@@ -442,6 +460,9 @@ class WiFiMapperApp(QMainWindow):
         title_box.addWidget(subtitle)
         header_layout.addLayout(title_box)
         header_layout.addStretch()
+        self.ip_label = QLabel("")
+        self.ip_label.setObjectName("endpoint")
+        header_layout.addWidget(self.ip_label)
         header_layout.addWidget(QLabel("Collection source"))
         self.source_combo = QComboBox()
         self.source_combo.addItems(["Computer Wi-Fi adapter", "ESP8266 / ESP32 (USB)"])
@@ -460,6 +481,8 @@ class WiFiMapperApp(QMainWindow):
         outer.addWidget(self.tabs)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Ready")
+        self._source_changed()
+        self._update_connection_status()
 
     def _toggle_theme(self):
         self.dark_mode = not self.dark_mode
@@ -616,14 +639,16 @@ class WiFiMapperApp(QMainWindow):
         layout.setContentsMargins(20, 18, 20, 20)
         layout.setSpacing(14)
         intro = QLabel(
-            "Choose Android-guided surveying or a separate local automatic survey using "
-            "the computer Wi-Fi adapter or a USB ESP32/ESP8266."
+            "Positions come from the phone over UDP. Signal readings come from the "
+            "collection source in the header: the computer Wi-Fi adapter, a USB or "
+            "Wi-Fi ESP, or the phone itself."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         layout.addWidget(intro)
         self._add_tab_visual_controls(layout)
         self.survey_method = 0
+        layout.addWidget(self._connection_box())
         config = QGroupBox("Survey area")
         grid = QGridLayout(config)
         self.grid_fields = {}
@@ -635,6 +660,7 @@ class WiFiMapperApp(QMainWindow):
             field = QDoubleSpinBox() if key != "port" else QSpinBox()
             if key == "port":
                 field.setRange(1, 65535)
+                field.valueChanged.connect(self._port_changed)
             else:
                 field.setRange(0.01 if key == "spacing" else 0, 10000)
                 field.setDecimals(2)
@@ -663,7 +689,12 @@ class WiFiMapperApp(QMainWindow):
         apply_device = QPushButton("Apply scanner settings")
         apply_device.clicked.connect(self._apply_scanner_config)
         device_form.addRow(apply_device)
+        self.android_device_box = device_box
         layout.addWidget(device_box)
+        self.android_source_hint = QLabel("")
+        self.android_source_hint.setWordWrap(True)
+        self.android_source_hint.setObjectName("muted")
+        layout.addWidget(self.android_source_hint)
 
         actions = QHBoxLayout()
         for text, action, primary in (
@@ -680,20 +711,63 @@ class WiFiMapperApp(QMainWindow):
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)
-        self.survey_label = QLabel("Idle")
-        self.survey_label.setStyleSheet("font-size: 20px; font-weight: 700;")
-        self.guidance_label = QLabel("Generate a grid to begin.")
-        self.guidance_label.setWordWrap(True)
-        self.device_label = QLabel("ESP scanners: none | Android: disconnected")
-        self.device_label.setObjectName("muted")
-        layout.addWidget(self.survey_label)
-        layout.addWidget(self.guidance_label)
-        layout.addWidget(self.device_label)
+        block = self._status_block()
+        caption = QLabel("Current waypoint")
+        caption.setObjectName("muted")
+        layout.addWidget(caption)
+        layout.addWidget(block["waypoint"])
+        layout.addWidget(block["survey"])
+        layout.addWidget(block["guidance"])
+        layout.addWidget(block["device"])
         export = QPushButton("Export CSV")
         export.clicked.connect(self._save)
         layout.addWidget(export)
         layout.addStretch()
         return self._scroll_page(content)
+
+    def _connection_box(self):
+        """The address the phone app dials, plus a live listening/connected state."""
+        box = QGroupBox("Phone connection")
+        form = QFormLayout(box)
+        self.conn_target = QLabel("—")
+        self.conn_target.setObjectName("endpoint")
+        self.conn_target.setWordWrap(True)
+        self.conn_status = QLabel("Not listening yet.")
+        self.conn_status.setWordWrap(True)
+        self.conn_status.setObjectName("muted")
+        self.conn_btn = QPushButton("Start listening")
+        self.conn_btn.setObjectName("primary")
+        self.conn_btn.clicked.connect(self._toggle_listen)
+        form.addRow("Enter in the phone app", self.conn_target)
+        form.addRow("Status", self.conn_status)
+        form.addRow(self.conn_btn)
+        hint = QLabel(
+            "The computer listens and the phone only needs the address and port above. "
+            "Both devices must be on the same Wi-Fi network."
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("muted")
+        form.addRow(hint)
+        return box
+
+    def _status_block(self):
+        """Build one survey page's status column; each page keeps its own copy."""
+        waypoint = QLabel("—")
+        waypoint.setObjectName("waypoint")
+        survey = QLabel("Idle")
+        survey.setObjectName("status")
+        guidance = QLabel("Generate a grid to begin.")
+        guidance.setWordWrap(True)
+        device = QLabel("ESP scanners: none | Android: disconnected")
+        device.setObjectName("muted")
+        block = {"waypoint": waypoint, "survey": survey,
+                 "guidance": guidance, "device": device}
+        self.status_blocks.append(block)
+        return block
+
+    def _set_status(self, key, text):
+        for block in self.status_blocks:
+            block[key].setText(text)
 
     def _build_local_survey_page(self):
         content = QWidget()
@@ -745,15 +819,14 @@ class WiFiMapperApp(QMainWindow):
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)
-        self.survey_label = QLabel("Idle")
-        self.survey_label.setStyleSheet("font-size: 20px; font-weight: 700;")
-        self.guidance_label = QLabel("Generate a grid to begin.")
-        self.guidance_label.setWordWrap(True)
-        self.device_label = QLabel("ESP scanners: none | Android: disconnected")
-        self.device_label.setObjectName("muted")
-        layout.addWidget(self.survey_label)
-        layout.addWidget(self.guidance_label)
-        layout.addWidget(self.device_label)
+        block = self._status_block()
+        caption = QLabel("Current waypoint")
+        caption.setObjectName("muted")
+        layout.addWidget(caption)
+        layout.addWidget(block["waypoint"])
+        layout.addWidget(block["survey"])
+        layout.addWidget(block["guidance"])
+        layout.addWidget(block["device"])
         export = QPushButton("Export CSV")
         export.clicked.connect(self._save)
         layout.addWidget(export)
@@ -841,6 +914,16 @@ class WiFiMapperApp(QMainWindow):
         self.host_hint.setVisible(host_mode)
         self.serial_box.setVisible(not host_mode)
         self.serial_btn.setVisible(not host_mode)
+        if hasattr(self, "android_device_box"):
+            self.android_device_box.setVisible(not host_mode)
+        if hasattr(self, "android_source_hint"):
+            self.android_source_hint.setText(
+                "Scans come from the computer's Wi-Fi adapter and are stored at the "
+                "phone's live position."
+                if host_mode else
+                "Scans come from the connected ESP and are stored at the phone's live "
+                "position."
+            )
 
     def refresh_ports(self):
         ports = detect_serial_ports()
@@ -868,10 +951,28 @@ class WiFiMapperApp(QMainWindow):
         self.host_btn.setText("Stop computer scan")
         self.statusBar().showMessage("Scanning with computer Wi-Fi adapter")
 
-    def _host_scan(self, readings):
+    def _scan_position(self):
+        """Where the current computer sweep belongs, or None when it cannot be placed.
+
+        A running Android survey stores sweeps at the phone's live position, so the
+        computer and the phone are treated as one moving scanner.
+        """
+        if self.survey_method == 0 and self.survey_state == "Running":
+            if not self.position_packet or not fresh(self.position_packet, max_age_ms=2000):
+                return None
+            return tuple(self.position_packet["xyz"])
         position = self._automatic_position()
         if position is None:
             position = tuple(field.value() for field in self.coords)
+        return position
+
+    def _host_scan(self, readings):
+        position = self._scan_position()
+        if position is None:
+            self.statusBar().showMessage(
+                "Computer Wi-Fi sweep held: waiting for a live Android position"
+            )
+            return
         stamp = time.time()
         for reading in readings:
             self.wireless_measurements[reading["bssid"]].append({
@@ -939,25 +1040,19 @@ class WiFiMapperApp(QMainWindow):
         self.statusBar().showMessage(f"Configured {device_id} as {mode}")
 
     def _packet(self, packet, address):
+        if packet["type"] in ("POSITION_UPDATE", "WAYPOINT_MARK"):
+            self.phone_address = address
+            self.phone_last_seen = time.time()
         if packet["type"] == "POSITION_UPDATE" and valid_position(packet.get("xyz")):
             self.position = tuple(packet["xyz"])
+            self.position_packet = packet
             for field, value in zip(self.coords, self.position):
                 field.setValue(value)
         elif packet["type"] == "WAYPOINT_MARK":
             self._confirm(packet)
         elif packet["type"] == "SCAN_DATA":
             self._wireless_scan(packet)
-        if self.udp:
-            with self.udp.lock:
-                devices = dict(self.udp.devices)
-            labels = [
-                f"{key}: {'Connected' if time.time() - value.get('last_seen', 0) < 5 else 'Disconnected'}"
-                for key, value in devices.items()
-            ]
-            self.device_label.setText(
-                "ESP scanners: " + (", ".join(labels) or "none")
-                + f" | Android: {address[0]}:{address[1]}"
-            )
+        self._refresh_phone_status()
         self._guide()
         self._update_plot()
 
@@ -1009,7 +1104,7 @@ class WiFiMapperApp(QMainWindow):
         except ValueError as exc:
             QMessageBox.critical(self, "Invalid survey grid", str(exc))
 
-    def _ensure_udp(self):
+    def _ensure_udp(self, quiet=False):
         if self.udp:
             return True
         try:
@@ -1017,11 +1112,88 @@ class WiFiMapperApp(QMainWindow):
             self.udp.on_packet = lambda packet, address: self.bridge.packet.emit(packet, address)
             self.udp.start()
             self.statusBar().showMessage(f"UDP listening on port {self.udp.port}")
+            self._update_connection_status()
             return True
         except (OSError, ValueError) as exc:
-            QMessageBox.critical(self, "UDP receiver failed", str(exc))
+            if quiet:
+                self.statusBar().showMessage(f"UDP receiver failed: {exc}")
+            else:
+                QMessageBox.critical(self, "UDP receiver failed", str(exc))
             self.udp = None
             return False
+
+    def _toggle_listen(self):
+        if self.udp:
+            self.udp.stop()
+            self.udp = None
+            self.phone_address = None
+            self.phone_last_seen = 0.0
+            self.statusBar().showMessage("Stopped listening for the phone")
+        else:
+            self._ensure_udp()
+        self._update_connection_status()
+
+    def _port_changed(self, *_):
+        """Keep the advertised port in step with the field after listening started."""
+        if not self.udp:
+            return
+        port = self.grid_fields["port"].value()
+        if port == self.udp.port:
+            return
+        self.udp.stop()
+        self.udp = None
+        self._ensure_udp(quiet=True)
+
+    def _update_connection_status(self, *_):
+        address = local_ip_address()
+        if hasattr(self, "ip_label"):
+            if address == "127.0.0.1":
+                self.ip_label.setText("No LAN address — join a Wi-Fi network")
+            else:
+                self.ip_label.setText(f"This computer: {address}")
+        if hasattr(self, "conn_status"):
+            self.conn_target.setText(
+                f"{address}   ·   port {self.grid_fields['port'].value()}"
+            )
+        self._refresh_phone_status()
+
+    def _refresh_phone_status(self):
+        if not hasattr(self, "conn_status"):
+            return
+        if not self.udp:
+            self.conn_status.setText("Not listening yet.")
+            self.conn_btn.setText("Start listening")
+            self._set_status("device", self._device_text())
+            return
+        self.conn_btn.setText("Stop listening")
+        age = time.time() - self.phone_last_seen if self.phone_last_seen else None
+        if age is not None and age < 5:
+            host, source_port = self.phone_address
+            self.conn_status.setText(
+                f"Phone connected from {host}:{source_port} · last packet {age:.0f} s ago"
+            )
+        elif age is not None:
+            self.conn_status.setText(
+                f"Listening on port {self.udp.port} · phone last seen {age:.0f} s ago"
+            )
+        else:
+            self.conn_status.setText(f"Listening on port {self.udp.port} · waiting for the phone")
+        self._set_status("device", self._device_text())
+
+    def _device_text(self):
+        if not self.udp:
+            return "ESP scanners: none | Android: disconnected"
+        with self.udp.lock:
+            devices = dict(self.udp.devices)
+        labels = [
+            f"{key}: {'Connected' if time.time() - value.get('last_seen', 0) < 5 else 'Disconnected'}"
+            for key, value in devices.items()
+        ]
+        android = "disconnected"
+        if self.phone_last_seen and time.time() - self.phone_last_seen < 5:
+            android = f"connected ({self.phone_address[0]}:{self.phone_address[1]})"
+        return ("ESP scanners: " + (", ".join(labels) or "none")
+                + f" | Android: {android}")
 
     def _state(self, state):
         if state == "Running":
@@ -1032,6 +1204,8 @@ class WiFiMapperApp(QMainWindow):
             if self.survey_method == 0:
                 if not self._ensure_udp():
                     return
+                if self.source_combo.currentIndex() == 0 and not self.host_reader:
+                    self._toggle_host()
             else:
                 if self.source_combo.currentIndex() == 0 and not self.host_reader:
                     self._toggle_host()
@@ -1053,7 +1227,7 @@ class WiFiMapperApp(QMainWindow):
                         self.device_id.text().strip() or "USB-ESP", "mobile", None
                     )
         self.survey_state = state
-        self.survey_label.setText(state)
+        self._set_status("survey", state)
         if (self.survey_state == "Running" and self.survey_method == 1
                 and self.auto_mode.currentData() == "mobile"):
             self._show_auto_target()
@@ -1094,7 +1268,9 @@ class WiFiMapperApp(QMainWindow):
         self.position = item["position"]
         for field, value in zip(self.coords, self.position):
             field.setValue(value)
-        self.guidance_label.setText(
+        self._set_status("waypoint", item["id"])
+        self._set_status(
+            "guidance",
             f"Go to {item['id']} at {item['position']} m · scan batch "
             f"{self.auto_readings_at_waypoint + 1}/{self.auto_reads.value()} · "
             f"coordinate {self.auto_waypoint_index + 1}/{len(self.grid.waypoints)}"
@@ -1108,14 +1284,19 @@ class WiFiMapperApp(QMainWindow):
             return
         self.target = self.grid.next_target(self.position)
         if not self.target:
-            self.survey_label.setText("Complete")
-            self.guidance_label.setText("Survey complete")
+            self._set_status("survey", "Complete")
+            self._set_status("waypoint", "—")
+            self._set_status("guidance", "Survey complete")
             return
         info = guidance(self.position, self.target["position"])
-        self.guidance_label.setText(
+        self._set_status("waypoint", self.target["id"])
+        step = ("position unknown" if info["distance_m"] is None else
+                f"{info['distance_m']} m away  ·  {info['direction']} "
+                f"{info['suggested_distance_m']} m")
+        self._set_status(
+            "guidance",
             f"Next: {self.target['id']} at {self.target['position']} m  ·  "
-            f"{info['distance_m']} m away  ·  {info['direction']} "
-            f"{info['suggested_distance_m']} m  ·  "
+            f"{step}  ·  "
             f"{self.grid.visited_count}/{len(self.grid.waypoints)} complete"
         )
         self._send_guidance(info)
@@ -1235,6 +1416,10 @@ class WiFiMapperApp(QMainWindow):
             self._update_plot()
 
     def _on_tab_changed(self, index):
+        if index == 1:
+            self._ensure_udp(quiet=True)
+        if index in (1, 2) and self.survey_state in ("Idle", "Complete"):
+            self.survey_method = 0 if index == 1 else 1
         if index == 0:
             self._plot_force = True
             self._update_plot()

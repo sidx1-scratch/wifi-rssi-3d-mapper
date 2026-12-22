@@ -62,7 +62,7 @@ On Linux this uses NetworkManager (`nmcli`). On Windows it uses `netsh`. On macO
 
 ## Survey a room
 
-Open the **No Android survey** tab if you are carrying the computer or an ESP yourself. Open **Android survey** only when a phone is sending positions.
+Open the **No Android survey** tab if you are carrying the computer or an ESP yourself. Open **Android survey** when a phone is sending positions. That tab collects from the same **Collection source** as the Live map, so the computer Wi-Fi adapter works there too; the ESP settings are hidden while that source is selected.
 
 1. Enter the room width, length, height, and spacing, then generate the grid.
 2. Choose **Mobile — follow generated waypoints**.
@@ -74,13 +74,22 @@ Open the **No Android survey** tab if you are carrying the computer or an ESP yo
 
 The same waypoint counter is used with an ESP or a phone. The computer does not mark a phone waypoint complete from live position alone. Only a fresh, matching **Mark / Confirm Position** on the phone advances an Android survey.
 
+### Connecting the phone
+
+The **Android survey** tab has its own **Phone connection** box. It listens on the UDP port as soon as the tab is open, and it shows the two values the phone needs: `This computer: 192.168.1.50` in the window header, and `192.168.1.50 · port 5005` under **Enter in the phone app**. **Start listening** and **Stop listening** control it by hand, changing the **UDP port** field rebinds it, and **Status** says whether a phone has been heard from. The header reads `No LAN address — join a Wi-Fi network` while the computer is not on one.
+
+The current waypoint id is the large blue number under the survey buttons on both survey tabs, with the survey state and the distance guidance beneath it.
+
+With the computer adapter as the source, each computer sweep is stored at the phone's live position, so the laptop and the phone count as one moving scanner. A sweep that arrives when the phone has no position younger than two seconds is held rather than stored at the wrong place.
+
 ---
 
 ## The desktop app
 
 | Control | What it does |
 |---|---|
-| **Collection source** | Computer Wi-Fi adapter, or an ESP over USB |
+| **Collection source** | Computer Wi-Fi adapter, or an ESP over USB. The Android survey tab uses this source too and hides the ESP settings while the computer adapter is selected |
+| **Phone connection** | The address and port for the Android app, whether the computer is listening, and when the phone was last heard from |
 | **Start computer scan** | Repeated sweeps from the laptop radio |
 | **Pause after each computer scan** | Extra wait after a sweep. Default `0.25` s. Raise it when you want each repeat to be a new radio sample |
 | **Serial port / baud** | USB ESP. Baud stays `115200`. **Refresh ports** rescans |
@@ -235,10 +244,11 @@ Packets are JSON version 1: device id, sequence, timestamp, mode, and the access
 `android_tracker/` is an optional ARCore app (SDK 35). It is a debug build and has not been treated as a finished store release.
 
 1. Open the project in Android Studio and install it on an ARCore phone.
-2. On the computer, select Android survey, leave UDP at port **5005**, generate the grid, and press **Start**.
-3. On the phone, enter the computer’s LAN address, allow the camera, and press **Connect**.
-4. **Reset Origin** when you are standing at your `(0, 0, 0)`.
-5. Walk to the requested point and press **Mark / Confirm Position**. Live tracking updates the marker and the guidance text only.
+2. On the computer, open the **Android survey** tab. It starts listening on UDP port **5005** by itself and prints the address to type in: `This computer: 192.168.1.50` in the header and `192.168.1.50 · port 5005` in **Phone connection**. Pick the **Collection source**; the computer adapter needs no ESP settings, so that box is hidden.
+3. Generate the grid and press **Start**. Starting the survey also starts the computer scan when the computer adapter is the source.
+4. On the phone, enter the address and port shown on the computer, allow the camera, and press **Connect**. Both values are remembered for next time, and the link line changes to `Connected to …` as soon as the computer answers.
+5. **Reset Origin** when you are standing at your `(0, 0, 0)`.
+6. Walk to the waypoint shown as the large id on the computer, which the phone also shows at the top of its waypoint field, and press **Mark / Confirm Position**. Live tracking updates the marker and the guidance text only.
 
 ARCore can drift, pause, or report limited tracking. Positions older than 500 ms are ignored, and a repeated event id is ignored. The phone never completes a waypoint by merely moving.
 
