@@ -72,11 +72,11 @@ Open the **No Android survey** tab if you are carrying the computer or an ESP yo
 
 **Open Live map** switches to the 3D view. The map redraws only while that tab is visible, and at most about twice a second during a scan, so the window stays responsive on a long walk. Coverage is a translucent inverse-distance surface; measured samples stay as outlined markers.
 
-The same waypoint counter is used with an ESP or a phone. The computer does not mark a phone waypoint complete from live position alone. Only a fresh, matching **Mark / Confirm Position** on the phone advances an Android survey.
+The same waypoint counter is used with an ESP or a phone. The computer does not mark a phone waypoint complete from live position alone. Only a fresh, matching **Mark position** on the phone advances an Android survey.
 
 ### Connecting the phone
 
-The **Android survey** tab has its own **Phone connection** box. It listens on the UDP port as soon as the tab is open, and it shows the two values the phone needs: `This computer: 192.168.1.50` in the window header, and `192.168.1.50 · port 5005` under **Enter in the phone app**. **Start listening** and **Stop listening** control it by hand, changing the **UDP port** field rebinds it, and **Status** says whether a phone has been heard from. The header reads `No LAN address — join a Wi-Fi network` while the computer is not on one.
+The **Android survey** tab has its own **Phone connection** box. It listens on the UDP port as soon as the tab is open, and it shows the two values the phone needs: `This computer: 192.168.1.50` in the window header, and `192.168.1.50 · port 5005` under **Enter in the phone app**. It answers a phone's `PHONE_HELLO` and position packets with `LINK_ACK`, which is what the phone means by `Connected to …`. **Start listening** and **Stop listening** control it by hand, changing the **UDP port** field rebinds it, and **Status** says whether a phone has been heard from. The header reads `No LAN address — join a Wi-Fi network` while the computer is not on one.
 
 The current waypoint id is the large blue number under the survey buttons on both survey tabs, with the survey state and the distance guidance beneath it.
 
@@ -239,16 +239,16 @@ Packets are JSON version 1: device id, sequence, timestamp, mode, and the access
 
 ### Android phone
 
-`android_tracker/` is an optional ARCore app (SDK 35). It is a debug build and has not been treated as a finished store release.
+`android_tracker/` is an optional ARCore app (SDK 35). It is a debug build and has not been treated as a finished store release. The screen is a guided flow: the card under the camera view always states the next step — allow the camera, find your position, connect, walk, mark — and the buttons that cannot do anything useful yet are disabled with the reason printed underneath. Raw coordinates, the ARCore state and packet counts sit behind **Show technical details**.
 
 1. Open the project in Android Studio and install it on an ARCore phone.
 2. On the computer, open the **Android survey** tab. It starts listening on UDP port **5005** by itself and prints the address to type in: `This computer: 192.168.1.50` in the header and `192.168.1.50 · port 5005` in **Phone connection**. Pick the **Collection source**; the computer adapter needs no ESP settings, so that box is hidden.
 3. Generate the grid and press **Start**. Starting the survey also starts the computer scan when the computer adapter is the source.
-4. On the phone, enter the address and port shown on the computer, allow the camera, and press **Connect**. Both values are remembered for next time, and the link line changes to `Connected to …` as soon as the computer answers.
-5. **Reset Origin** when you are standing at your `(0, 0, 0)`.
-6. Walk to the waypoint shown as the large id on the computer, which the phone also shows at the top of its waypoint field, and press **Mark / Confirm Position**. Live tracking updates the marker and the guidance text only.
+4. On the phone, allow the camera, enter the address and port shown on the computer, and press **Connect**. The phone sends `PHONE_HELLO` until the computer answers with `LINK_ACK`, so the link line changes to `Connected to …` as soon as the computer hears it — a running survey is not needed for that. Both values are remembered for next time, and the address fields hide themselves once connected (**Change** brings them back).
+5. **Set (0,0,0) here** when you are standing at your `(0, 0, 0)`.
+6. Walk to the waypoint shown as the large id on the computer, which the phone shows in its waypoint card and in a chip on the camera view, and press **Mark position**. A toast confirms the id and coordinate that were recorded. Live tracking updates the marker and the guidance text only.
 
-ARCore can drift, pause, or report limited tracking. Positions older than 500 ms are ignored, and a repeated event id is ignored. The phone never completes a waypoint by merely moving.
+ARCore can drift, pause, or report limited tracking, and the phone names the reason it is struggling — too dark, too much movement, not enough texture — on its status chip and in the card below it. Positions older than 500 ms are ignored, and a repeated event id is ignored. The phone never completes a waypoint by merely moving.
 
 ---
 

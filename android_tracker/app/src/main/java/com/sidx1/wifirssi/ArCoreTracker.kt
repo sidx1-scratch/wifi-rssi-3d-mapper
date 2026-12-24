@@ -5,46 +5,95 @@ import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.os.SystemClock
 import android.view.Surface
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
+import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.google.ar.core.exceptions.UnavailableApkTooOldException
+import com.google.ar.core.exceptions.UnavailableArcoreNotInstalledException
+import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
+import com.google.ar.core.exceptions.UnavailableException
+import com.google.ar.core.exceptions.UnavailableSdkTooOldException
+import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
+/** One camera update: the phone position plus the state the UI should explain. */
+data class TrackingInfo(
+    val xyz: FloatArray,
+    val state: String,
+    val failure: String,
+    val lockedMs: Long
+)
+
+/** Why ARCore did or did not start, in a form the coach card can act on. */
+sealed class StartResult {
+    object Ready : StartResult()
+    object NeedsInstall : StartResult()
+    data class Unavailable(val reason: String) : StartResult()
+}
+
 /** ARCore session plus a minimal camera-background renderer. */
-class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, private val onPose: (FloatArray, String) -> Unit) : GLSurfaceView.Renderer {
+class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, private val onPose: (TrackingInfo) -> Unit) : GLSurfaceView.Renderer {
     val view = renderView
     private var session: Session? = null
+    private var resumed = false
     private var textureId = 0
     private var surfaceTexture: SurfaceTexture? = null
     private var program = 0
     private var latestPose: FloatArray? = null
     private var origin = floatArrayOf(0f, 0f, 0f)
+    private var lockStartMs = 0L
     private val quad = buffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
 
     init { view.setEGLContextClientVersion(2); view.setRenderer(this); view.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY }
 
-    fun resume(): Boolean {
+    /** Starts (or restarts) tracking and says what happened, so the UI never has to guess. */
+    fun resume(): StartResult {
+        if (resumed) { view.onResume(); return StartResult.Ready }
         return try {
-            if (ArCoreApk.getInstance().requestInstall(activity, true) != ArCoreApk.InstallStatus.INSTALLED) return false
+            when (ArCoreApk.getInstance().requestInstall(activity, true)) {
+                ArCoreApk.InstallStatus.INSTALLED -> Unit
+                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> return StartResult.NeedsInstall
+                else -> return StartResult.Unavailable("ARCore is not offered for this phone, so it cannot track the survey.")
+            }
             if (session == null) session = Session(activity)
             val config = session!!.config
             config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
             session!!.configure(config)
             session!!.resume()
             if (textureId != 0) view.queueEvent { session?.setCameraTextureName(textureId) }
-            view.onResume(); true
-        } catch (_: Exception) { false }
+            view.onResume()
+            resumed = true
+            StartResult.Ready
+        } catch (_: UnavailableDeviceNotCompatibleException) {
+            StartResult.Unavailable("This phone does not support ARCore, so it cannot be used for the survey.")
+        } catch (_: UnavailableArcoreNotInstalledException) {
+            StartResult.NeedsInstall
+        } catch (_: UnavailableUserDeclinedInstallationException) {
+            StartResult.NeedsInstall
+        } catch (_: UnavailableSdkTooOldException) {
+            StartResult.Unavailable("ARCore here is out of date. Update Google Play Services for AR.")
+        } catch (_: UnavailableApkTooOldException) {
+            StartResult.Unavailable("Google Play Services for AR is out of date. Update it and try again.")
+        } catch (_: CameraNotAvailableException) {
+            StartResult.Unavailable("The camera is busy — close other camera apps and try again.")
+        } catch (e: UnavailableException) {
+            StartResult.Unavailable("ARCore could not start (${e.javaClass.simpleName}). Tap Try again.")
+        } catch (e: Exception) {
+            StartResult.Unavailable("ARCore could not start (${e.javaClass.simpleName}). Tap Try again.")
+        }
     }
 
-    fun pause() { view.onPause(); try { session?.pause() } catch (_: Exception) {} }
+    fun pause() { resumed = false; lockStartMs = 0L; view.onPause(); try { session?.pause() } catch (_: Exception) {} }
     fun resetOrigin() { latestPose?.let { origin = it.copyOf() } }
-    fun close() { try { session?.close() } catch (_: Exception) {}; session = null; surfaceTexture?.release() }
+    fun close() { resumed = false; try { session?.close() } catch (_: Exception) {}; session = null; surfaceTexture?.release() }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         textureId = createExternalTexture(); surfaceTexture = SurfaceTexture(textureId); program = createProgram(VERTEX, FRAGMENT); session?.setCameraTextureName(textureId)
@@ -53,13 +102,20 @@ class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, p
     override fun onDrawFrame(gl: GL10?) {
         val current = session ?: return
         try {
-            val frame = current.update(); surfaceTexture?.updateTexImage(); val camera = frame.camera; val state = camera.trackingState.name
+            val frame = current.update(); surfaceTexture?.updateTexImage(); val camera = frame.camera
+            val state = camera.trackingState.name
+            val failure = camera.trackingFailureReason.name
+            val now = SystemClock.uptimeMillis()
             if (camera.trackingState == TrackingState.TRACKING) {
+                if (lockStartMs == 0L) lockStartMs = now
                 val pose = camera.pose; val raw = floatArrayOf(pose.tx(), pose.ty(), pose.tz()); latestPose = raw
-                onPose(floatArrayOf(raw[0] - origin[0], raw[1] - origin[1], raw[2] - origin[2]), state)
-            } else onPose(floatArrayOf(0f, 0f, 0f), state)
+                onPose(TrackingInfo(floatArrayOf(raw[0] - origin[0], raw[1] - origin[1], raw[2] - origin[2]), state, failure, now - lockStartMs))
+            } else {
+                lockStartMs = 0L
+                onPose(TrackingInfo(floatArrayOf(0f, 0f, 0f), state, failure, 0L))
+            }
             drawCamera()
-        } catch (_: Exception) { onPose(floatArrayOf(0f, 0f, 0f), "PAUSED") }
+        } catch (_: Exception) { lockStartMs = 0L; onPose(TrackingInfo(floatArrayOf(0f, 0f, 0f), "PAUSED", "NONE", 0L)) }
     }
     private fun drawCamera() {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); GLES20.glUseProgram(program)

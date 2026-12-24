@@ -1,3 +1,4 @@
+import json
 import os
 import time
 import unittest
@@ -19,6 +20,24 @@ def position_packet(age_ms=0):
     return {"v": 1, "type": "POSITION_UPDATE", "device_id": "android-phone",
             "seq": 1, "ts_ms": int(time.time() * 1000) - age_ms,
             "xyz": [1.5, 2.5, 0.75], "tracking": "TRACKING"}
+
+
+def hello_packet():
+    return {"v": 1, "type": "PHONE_HELLO", "device_id": "android-phone",
+            "seq": 1, "ts_ms": int(time.time() * 1000)}
+
+
+class FakePhoneSocket:
+    """Records what the computer would send back to the phone."""
+
+    def __init__(self):
+        self.sent = []
+
+    def sendto(self, data, address):
+        self.sent.append((json.loads(data), address))
+
+    def close(self):
+        pass
 
 
 class AndroidTabTests(unittest.TestCase):
@@ -88,6 +107,19 @@ class AndroidTabTests(unittest.TestCase):
         row = window.wireless_measurements["AA:BB:CC:DD:EE:FF"][-1]
         self.assertEqual((row["x"], row["y"], row["z"]), (1.5, 2.5, 0.75))
         self.assertEqual(row["device_id"], "COMPUTER-WIFI")
+
+    def test_the_computer_answers_the_phone_so_it_knows_the_link_is_up(self):
+        window = self.window
+        window.tabs.setCurrentIndex(1)
+        fake = FakePhoneSocket()
+        window.udp.sock = fake
+        window._packet(hello_packet(), ("192.0.2.10", 40000))
+        self.assertEqual([ack["type"] for ack, _ in fake.sent], ["LINK_ACK"])
+        self.assertEqual(fake.sent[0][1], ("192.0.2.10", 40000))
+        self.assertEqual(window.phone_address, ("192.0.2.10", 40000))
+        # The phone sends position packets at 10 Hz; one answer a second is enough.
+        window._packet(position_packet(), ("192.0.2.10", 40000))
+        self.assertEqual(len(fake.sent), 1)
 
     def test_starting_the_android_survey_connects_the_computer_scanner(self):
         window = self.window

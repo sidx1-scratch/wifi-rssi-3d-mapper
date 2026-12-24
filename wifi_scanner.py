@@ -56,6 +56,7 @@ except ImportError:
 
 PROTOCOL_VERSION = 1
 MAX_PACKET_BYTES = 8192
+LINK_ACK_INTERVAL_S = 1.0
 
 
 def make_packet(message_type, device_id, sequence, **payload):
@@ -1282,6 +1283,7 @@ class WiFiMapperApp(QMainWindow):
         self.position_packet = None
         self.phone_address = None
         self.phone_last_seen = 0.0
+        self.phone_ack_at = 0.0
         self.grid = self.target = None
         self.auto_waypoint_index = 0
         self.auto_readings_at_waypoint = 0
@@ -1966,9 +1968,10 @@ class WiFiMapperApp(QMainWindow):
         self.statusBar().showMessage(f"Configured {device_id} as {mode}")
 
     def _packet(self, packet, address):
-        if packet["type"] in ("POSITION_UPDATE", "WAYPOINT_MARK"):
+        if packet["type"] in ("POSITION_UPDATE", "WAYPOINT_MARK", "PHONE_HELLO"):
             self.phone_address = address
             self.phone_last_seen = time.time()
+            self._link_ack(address)
         if packet["type"] == "POSITION_UPDATE" and valid_position(packet.get("xyz")):
             self.position = tuple(packet["xyz"])
             self.position_packet = packet
@@ -1981,6 +1984,25 @@ class WiFiMapperApp(QMainWindow):
         self._refresh_phone_status()
         self._guide()
         self._update_plot()
+
+    def _link_ack(self, address):
+        """Answer the phone so it can tell a live link from a silent one.
+
+        The phone sends PHONE_HELLO right after Connect and POSITION_UPDATE while
+        it tracks. Either answer shows the link as up on the phone before a survey
+        target exists, which is when the phone used to look stuck.
+        """
+        now = time.time()
+        if (not self.udp or not self.udp.sock
+                or now - self.phone_ack_at < LINK_ACK_INTERVAL_S):
+            return
+        self.phone_ack_at = now
+        try:
+            self.udp.sock.sendto(
+                encode_packet(make_packet("LINK_ACK", "computer", int(now * 1000))),
+                address)
+        except OSError:
+            self.statusBar().showMessage("Could not answer the phone")
 
     def _wireless_scan(self, packet):
         if not isinstance(packet.get("aps"), list):
@@ -2054,6 +2076,7 @@ class WiFiMapperApp(QMainWindow):
             self.udp = None
             self.phone_address = None
             self.phone_last_seen = 0.0
+            self.phone_ack_at = 0.0
             self.statusBar().showMessage("Stopped listening for the phone")
         else:
             self._ensure_udp()

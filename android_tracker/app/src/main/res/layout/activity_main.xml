@@ -1,17 +1,80 @@
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
-<LinearLayout android:orientation="vertical" android:padding="16dp" android:layout_width="match_parent" android:layout_height="wrap_content">
-    <android.opengl.GLSurfaceView android:id="@+id/ar_surface" android:layout_width="match_parent" android:layout_height="260dp" />
-    <TextView android:id="@+id/tracking" android:text="ARCore: PAUSED" android:textSize="18sp" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <TextView android:id="@+id/coordinates" android:text="X 0.000  Y 0.000  Z 0.000 m" android:textSize="22sp" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <EditText android:id="@+id/host" android:hint="PC IP address" android:text="192.168.1.100" android:inputType="text" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <EditText android:id="@+id/port" android:hint="UDP port" android:text="5005" android:inputType="number" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <Button android:id="@+id/connect" android:text="Connect" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <TextView android:id="@+id/link" android:text="Not connected" android:textSize="16sp" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <TextView android:id="@+id/waypoint_id" android:text="Waypoint: —" android:textSize="30sp" android:textStyle="bold" android:paddingTop="16dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <EditText android:id="@+id/waypoint" android:hint="Waypoint ID (auto-filled from computer)" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <Button android:id="@+id/mark" android:text="Mark / Confirm Position" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <Button android:id="@+id/reset" android:text="Reset Origin (0,0,0)" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <Button android:id="@+id/pause" android:text="Pause Survey" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <TextView android:id="@+id/guidance" android:text="Guidance: waiting for computer" android:textSize="18sp" android:paddingTop="12dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
-    <TextView android:id="@+id/stats" android:text="Packets sent: 0" android:layout_width="match_parent" android:layout_height="wrap_content" />
-</LinearLayout></ScrollView>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout android:orientation="vertical" android:padding="12dp" android:layout_width="match_parent" android:layout_height="wrap_content">
+
+        <!-- Camera view: the mark point sits in the middle, status chips sit on top of it -->
+        <FrameLayout android:layout_width="match_parent" android:layout_height="240dp" android:background="#000000" android:keepScreenOn="true" android:layout_marginBottom="12dp">
+            <android.opengl.GLSurfaceView android:id="@+id/ar_surface" android:layout_width="match_parent" android:layout_height="match_parent" />
+            <com.sidx1.wifirssi.ReticleView android:id="@+id/reticle" android:layout_width="76dp" android:layout_height="76dp" android:layout_gravity="center" />
+            <LinearLayout android:id="@+id/tracking_chip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|start" android:layout_margin="10dp" android:background="@drawable/chip_bg" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="10dp" android:paddingTop="6dp" android:paddingEnd="12dp" android:paddingBottom="6dp">
+                <View android:id="@+id/tracking_dot" android:layout_width="8dp" android:layout_height="8dp" android:layout_marginEnd="7dp" android:background="@drawable/dot" />
+                <TextView android:id="@+id/tracking" android:text="Starting the camera…" android:textColor="@color/chip_text" android:textSize="13sp" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/target_chip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_margin="10dp" android:background="@drawable/chip_bg" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="12dp" android:paddingTop="6dp" android:paddingEnd="12dp" android:paddingBottom="6dp" android:visibility="gone">
+                <TextView android:text="Next " android:textColor="#CCFFFFFF" android:textSize="13sp" />
+                <TextView android:id="@+id/waypoint_id" android:text="—" android:textColor="@color/chip_text" android:textSize="16sp" android:textStyle="bold" />
+            </LinearLayout>
+            <TextView android:id="@+id/coordinates" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|start" android:layout_margin="10dp" android:background="@drawable/chip_bg" android:fontFamily="monospace" android:paddingStart="10dp" android:paddingTop="5dp" android:paddingEnd="10dp" android:paddingBottom="5dp" android:text="X 0.00  Y 0.00  Z 0.00" android:textColor="#E6FFFFFF" android:textSize="12sp" />
+        </FrameLayout>
+
+        <!-- What to do right now -->
+        <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" app:cardCornerRadius="16dp" app:cardElevation="1dp">
+            <LinearLayout android:orientation="vertical" android:padding="16dp" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView android:id="@+id/coach_title" android:text="Starting the camera…" android:textColor="?attr/colorOnSurface" android:textSize="20sp" android:textStyle="bold" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <TextView android:id="@+id/coach_detail" android:text="" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="15sp" android:layout_marginTop="4dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <Button android:id="@+id/coach_action" style="@style/Widget.Material3.Button.TonalButton" android:text="" android:layout_marginTop="12dp" android:visibility="gone" android:layout_width="match_parent" android:layout_height="wrap_content" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- The waypoint the computer wants marked -->
+        <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" app:cardCornerRadius="16dp" app:cardElevation="1dp">
+            <LinearLayout android:orientation="vertical" android:padding="16dp" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <LinearLayout android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <TextView android:text="NEXT WAYPOINT" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="12sp" android:letterSpacing="0.08" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                    <View android:layout_width="0dp" android:layout_height="0dp" android:layout_weight="1" />
+                    <TextView android:id="@+id/waypoint_progress" android:text="" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="13sp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                </LinearLayout>
+                <TextView android:id="@+id/waypoint_id_card" android:text="—" android:textColor="?attr/colorOnSurface" android:textSize="34sp" android:textStyle="bold" android:layout_marginTop="2dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <TextView android:id="@+id/guidance" android:text="Waiting for the computer…" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="15sp" android:layout_marginTop="2dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <Button android:id="@+id/mark" android:text="Mark position" android:layout_marginTop="12dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <TextView android:id="@+id/mark_hint" android:text="Records exactly where you are standing" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="13sp" android:layout_marginTop="6dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Link to the computer -->
+        <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" app:cardCornerRadius="16dp" app:cardElevation="1dp">
+            <LinearLayout android:orientation="vertical" android:padding="16dp" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <LinearLayout android:id="@+id/link_row" android:orientation="horizontal" android:gravity="center_vertical" android:background="?attr/selectableItemBackground" android:clickable="true" android:focusable="true" android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <View android:id="@+id/link_dot" android:layout_width="10dp" android:layout_height="10dp" android:layout_marginEnd="9dp" android:background="@drawable/dot" />
+                    <TextView android:id="@+id/link" android:text="Not connected to the computer" android:textColor="?attr/colorOnSurface" android:textSize="15sp" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" />
+                    <TextView android:id="@+id/link_action" android:text="Change" android:textColor="?attr/colorPrimary" android:textSize="14sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:visibility="gone" />
+                </LinearLayout>
+                <LinearLayout android:id="@+id/address_fields" android:orientation="vertical" android:layout_marginTop="10dp" android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <TextView android:text="Shown on the computer in the Android survey tab" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="13sp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                    <EditText android:id="@+id/host" android:hint="Computer IP address, e.g. 192.168.1.50" android:inputType="text" android:singleLine="true" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                    <EditText android:id="@+id/port" android:hint="UDP port (5005)" android:inputType="number" android:singleLine="true" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                </LinearLayout>
+                <Button android:id="@+id/connect" android:text="Connect" android:layout_marginTop="12dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Two one-off actions -->
+        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp">
+            <Button android:id="@+id/reset" style="@style/Widget.Material3.Button.TonalButton" android:text="Set (0,0,0) here" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginEnd="6dp" />
+            <Button android:id="@+id/pause" style="@style/Widget.Material3.Button.TonalButton" android:text="Pause updates" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="6dp" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/advanced_toggle" android:text="Show technical details" android:textColor="?attr/colorPrimary" android:textSize="14sp" android:background="?attr/selectableItemBackground" android:padding="8dp" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        <LinearLayout android:id="@+id/advanced" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+            <EditText android:id="@+id/waypoint" android:hint="Waypoint id (filled in from the computer)" android:inputType="text" android:singleLine="true" android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/target_raw" android:text="Target: —" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="13sp" android:fontFamily="monospace" android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/tracking_raw" android:text="ARCore: —" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="13sp" android:fontFamily="monospace" android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/stats" android:text="Packets sent: 0" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="13sp" android:fontFamily="monospace" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

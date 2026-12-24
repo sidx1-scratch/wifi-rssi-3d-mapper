@@ -1,0 +1,7 @@
+<resources>
+    <color name="state_ready">#2E7D32</color>
+    <color name="state_wait">#E07B00</color>
+    <color name="state_bad">#C62828</color>
+    <color name="state_idle">#9AA0A6</color>
+    <color name="chip_text">#FFFFFF</color>
+</resources>
