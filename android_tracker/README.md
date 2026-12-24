@@ -16,13 +16,19 @@ are disabled with the reason printed underneath.
 
 1. **Allow camera** the first time. If the permission has been refused twice,
    the button becomes **Open settings**, which jumps to the app's settings page.
-2. **Find your position.** Move the phone slowly in a circle around the room
+2. **ARCore installs itself.** The APK does not carry the AR engine: on the
+   first launch — and on any later launch where it is missing — the app asks
+   Google Play to install *Google Play Services for AR* straight away. Confirm
+   the window and come back; if it was dismissed, the card keeps **Try again**
+   and the prompt repeats on the next launch. A phone that Google Play does not
+   offer ARCore to is told so instead of showing a black screen.
+3. **Find your position.** Move the phone slowly in a circle around the room
    until the reticle in the middle of the camera view lights up and the chip in
    the corner reads `Position locked`. While ARCore is struggling, the chip and
    the card explain the actual reason in plain words — `Too dark`,
    `Move more slowly`, `Point at textured surfaces` — rather than an ARCore
    state name.
-3. **Connect.** Type the address printed in the computer's **Android survey**
+4. **Connect.** Type the address printed in the computer's **Android survey**
    tab and press **Connect**. The phone sends `PHONE_HELLO` immediately and
    every two seconds until the computer replies, so `Connected to <ip>:<port>`
    means the computer really hears you, not merely that a socket was opened.
@@ -30,8 +36,8 @@ are disabled with the reason printed underneath.
    and port are stored after a successful Connect, and the fields hide
    themselves afterwards (the line offers **Change**), so the next session only
    needs the Connect button.
-4. **Set (0,0,0) here** while standing at the origin of the room.
-5. **Walk to the waypoint** shown as the large number in the waypoint card and
+5. **Set (0,0,0) here** while standing at the origin of the room.
+6. **Walk to the waypoint** shown as the large number in the waypoint card and
    in the chip on the camera view, then press **Mark position**. A toast
    confirms the id and the coordinate that was recorded. The id is copied in
    from the computer whenever it changes, so no typing is needed.

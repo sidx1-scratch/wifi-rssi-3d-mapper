@@ -1,6 +1,8 @@
 package com.sidx1.wifirssi
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
@@ -36,6 +38,7 @@ data class TrackingInfo(
 sealed class StartResult {
     object Ready : StartResult()
     object NeedsInstall : StartResult()
+    object NeedsCamera : StartResult()
     data class Unavailable(val reason: String) : StartResult()
 }
 
@@ -50,19 +53,24 @@ class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, p
     private var latestPose: FloatArray? = null
     private var origin = floatArrayOf(0f, 0f, 0f)
     private var lockStartMs = 0L
+    private var installResult: StartResult? = null
+    private var installResultAt = 0L
     private val quad = buffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
 
     init { view.setEGLContextClientVersion(2); view.setRenderer(this); view.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY }
 
     /** Starts (or restarts) tracking and says what happened, so the UI never has to guess. */
     fun resume(): StartResult {
+        // The ARCore runtime is a separate Play Store app, not part of this APK.
+        // Ask for it on every launch — even before the camera permission is
+        // granted — so a first run installs it without anyone hunting for it.
+        val install = installArCore()
+        if (install != null) return install
         if (resumed) { view.onResume(); return StartResult.Ready }
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return StartResult.NeedsCamera
+        }
         return try {
-            when (ArCoreApk.getInstance().requestInstall(activity, true)) {
-                ArCoreApk.InstallStatus.INSTALLED -> Unit
-                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> return StartResult.NeedsInstall
-                else -> return StartResult.Unavailable("ARCore is not offered for this phone, so it cannot track the survey.")
-            }
             if (session == null) session = Session(activity)
             val config = session!!.config
             config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
@@ -72,6 +80,26 @@ class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, p
             view.onResume()
             resumed = true
             StartResult.Ready
+        } catch (_: CameraNotAvailableException) {
+            StartResult.Unavailable("The camera is busy — close other camera apps and try again.")
+        } catch (e: Exception) {
+            StartResult.Unavailable("ARCore could not start (${e.javaClass.simpleName}). Tap Try again.")
+        }
+    }
+
+    /** null means the ARCore runtime is installed and ready to use. */
+    private fun installArCore(): StartResult? {
+        // The permission callback and onResume can restart the tracker within the
+        // same instant; one install prompt is enough.
+        val cached = installResult
+        if (cached != null && SystemClock.uptimeMillis() - installResultAt < INSTALL_RETRY_MS) return cached
+        val now = SystemClock.uptimeMillis()
+        val result = try {
+            when (ArCoreApk.getInstance().requestInstall(activity, true)) {
+                ArCoreApk.InstallStatus.INSTALLED -> null
+                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> StartResult.NeedsInstall
+                else -> StartResult.Unavailable("ARCore cannot be installed here — Google Play does not offer it on this phone.")
+            }
         } catch (_: UnavailableDeviceNotCompatibleException) {
             StartResult.Unavailable("This phone does not support ARCore, so it cannot be used for the survey.")
         } catch (_: UnavailableArcoreNotInstalledException) {
@@ -82,13 +110,14 @@ class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, p
             StartResult.Unavailable("ARCore here is out of date. Update Google Play Services for AR.")
         } catch (_: UnavailableApkTooOldException) {
             StartResult.Unavailable("Google Play Services for AR is out of date. Update it and try again.")
-        } catch (_: CameraNotAvailableException) {
-            StartResult.Unavailable("The camera is busy — close other camera apps and try again.")
         } catch (e: UnavailableException) {
             StartResult.Unavailable("ARCore could not start (${e.javaClass.simpleName}). Tap Try again.")
         } catch (e: Exception) {
             StartResult.Unavailable("ARCore could not start (${e.javaClass.simpleName}). Tap Try again.")
         }
+        installResult = result
+        installResultAt = now
+        return result
     }
 
     fun pause() { resumed = false; lockStartMs = 0L; view.onPause(); try { session?.pause() } catch (_: Exception) {} }
@@ -127,5 +156,9 @@ class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, p
     private fun buffer(values: FloatArray): FloatBuffer = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(values); position(0) }
     private fun createExternalTexture(): Int { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, ids[0]); GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR); GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR); GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE); GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE); return ids[0] }
     private fun createProgram(vertex: String, fragment: String): Int { fun shader(type: Int, source: String): Int { val id = GLES20.glCreateShader(type); GLES20.glShaderSource(id, source); GLES20.glCompileShader(id); return id }; val id = GLES20.glCreateProgram(); GLES20.glAttachShader(id, shader(GLES20.GL_VERTEX_SHADER, vertex)); GLES20.glAttachShader(id, shader(GLES20.GL_FRAGMENT_SHADER, fragment)); GLES20.glLinkProgram(id); return id }
-    companion object { private const val VERTEX = "attribute vec2 aPosition; varying vec2 vUv; void main(){vUv=(aPosition+1.0)*0.5;gl_Position=vec4(aPosition,0.0,1.0);}"; private const val FRAGMENT = "#extension GL_OES_EGL_image_external : require\nprecision mediump float;uniform samplerExternalOES uTexture;varying vec2 vUv;void main(){gl_FragColor=texture2D(uTexture,vUv);}" }
+    companion object {
+        private const val INSTALL_RETRY_MS = 1500L
+        private const val VERTEX = "attribute vec2 aPosition; varying vec2 vUv; void main(){vUv=(aPosition+1.0)*0.5;gl_Position=vec4(aPosition,0.0,1.0);}"
+        private const val FRAGMENT = "#extension GL_OES_EGL_image_external : require\nprecision mediump float;uniform samplerExternalOES uTexture;varying vec2 vUv;void main(){gl_FragColor=texture2D(uTexture,vUv);}"
+    }
 }

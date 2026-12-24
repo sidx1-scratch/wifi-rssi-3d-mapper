@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private var paused = false
     private var addressShown = true
     private var cameraDenials = 0
+    private var permissionRequestInFlight = false
     private var startResult: StartResult? = null
     private var started = false
     private var trackingState = "IDLE"
@@ -96,7 +97,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (hasCameraPermission()) startTracker() else render()
+        // The ARCore install prompt fires from here so a missing runtime is
+        // fetched on every launch, not just the first. A camera permission
+        // dialog that is still up would stack its window on top of it, so wait
+        // for that answer first; the callback starts the tracker itself.
+        if (!permissionRequestInFlight) startTracker()
     }
 
     override fun onPause() { tracker.pause(); super.onPause() }
@@ -105,6 +110,7 @@ class MainActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != CAMERA_REQUEST) return
+        permissionRequestInFlight = false
         if (hasCameraPermission()) { cameraDenials = 0; startTracker() } else { cameraDenials++; render() }
     }
 
@@ -112,7 +118,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun hasCameraPermission() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    private fun askCameraPermission() = requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+    private fun askCameraPermission() {
+        permissionRequestInFlight = true
+        requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+    }
 
     private fun openAppSettings() {
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
@@ -299,7 +308,7 @@ class MainActivity : AppCompatActivity() {
         val color: Int
         when {
             !hasCameraPermission() -> { text = "Camera permission needed"; color = R.color.state_bad }
-            startResult is StartResult.NeedsInstall -> { text = "Setting up AR…"; color = R.color.state_wait }
+            startResult is StartResult.NeedsInstall -> { text = "Installing ARCore…"; color = R.color.state_wait }
             startResult is StartResult.Unavailable -> { text = "AR unavailable"; color = R.color.state_bad }
             !started -> { text = "Starting the camera…"; color = R.color.state_idle }
             trackingState == "TRACKING" && paused -> { text = "Updates paused"; color = R.color.state_wait }
@@ -371,8 +380,8 @@ class MainActivity : AppCompatActivity() {
                 else { label = "Allow camera"; action = { askCameraPermission() } }
             }
             startResult is StartResult.NeedsInstall -> {
-                title = "Finishing AR setup"
-                detail = "Follow the window that opened to install ARCore, then tap Try again."
+                title = "Installing ARCore…"
+                detail = "ARCore is a separate free app that does the tracking, and this phone has not got it. Confirm the Google Play window, then come back here."
                 label = "Try again"; action = { startTracker() }
             }
             startResult is StartResult.Unavailable -> {
