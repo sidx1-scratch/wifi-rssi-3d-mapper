@@ -4,6 +4,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
+
+    <!-- Let the ARCore install check see whether an app store can answer. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
+    </queries>
     <application android:theme="@style/AppTheme" android:label="Wi-Fi RSSI AR Survey">
         <meta-data android:name="com.google.ar.core" android:value="optional" />
         <activity android:name=".MainActivity" android:screenOrientation="portrait" android:exported="true">

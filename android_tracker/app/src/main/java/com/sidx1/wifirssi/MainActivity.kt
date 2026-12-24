@@ -88,7 +88,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.link_row).setOnClickListener { if (connected) { addressShown = !addressShown; render() } }
         advancedToggle.setOnClickListener {
             advanced.visibility = if (advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            advancedToggle.text = if (advanced.visibility == View.VISIBLE) "Hide technical details" else "Show technical details"
+            render()
         }
 
         if (!hasCameraPermission()) askCameraPermission()
@@ -301,6 +301,11 @@ class MainActivity : AppCompatActivity() {
         trackingRaw.text = if (failureReason == "NONE") "ARCore: $trackingState" else "ARCore: $trackingState · $failureReason"
         targetRaw.text = targetLine
         stats.text = "Packets sent: ${streamer.sent}"
+        // Raw numbers only appear once the technical details are open, so the
+        // camera view keeps just the plain-language chips.
+        val technical = advanced.visibility == View.VISIBLE
+        advancedToggle.text = if (technical) "Hide technical details" else "Show technical details"
+        coordinates.visibility = if (technical) View.VISIBLE else View.GONE
     }
 
     private fun renderTrackingChip() {

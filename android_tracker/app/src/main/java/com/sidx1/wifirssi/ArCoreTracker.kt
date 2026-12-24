@@ -2,8 +2,10 @@ package com.sidx1.wifirssi
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
+import android.net.Uri
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
@@ -94,7 +96,12 @@ class ArCoreTracker(private val activity: Activity, renderView: GLSurfaceView, p
         val cached = installResult
         if (cached != null && SystemClock.uptimeMillis() - installResultAt < INSTALL_RETRY_MS) return cached
         val now = SystemClock.uptimeMillis()
-        val result = try {
+        // Nothing can be installed without a store to install from: say that
+        // instead of waiting on a Google Play window that never opens.
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.ar.core"))
+        val result = if (market.resolveActivity(activity.packageManager) == null) {
+            StartResult.Unavailable("ARCore cannot be installed here: this phone has no app store that offers it.")
+        } else try {
             when (ArCoreApk.getInstance().requestInstall(activity, true)) {
                 ArCoreApk.InstallStatus.INSTALLED -> null
                 ArCoreApk.InstallStatus.INSTALL_REQUESTED -> StartResult.NeedsInstall

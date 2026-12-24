@@ -12,11 +12,11 @@
             <com.sidx1.wifirssi.ReticleView android:id="@+id/reticle" android:layout_width="76dp" android:layout_height="76dp" android:layout_gravity="center" />
             <LinearLayout android:id="@+id/tracking_chip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|start" android:layout_margin="10dp" android:background="@drawable/chip_bg" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="10dp" android:paddingTop="6dp" android:paddingEnd="12dp" android:paddingBottom="6dp">
                 <View android:id="@+id/tracking_dot" android:layout_width="8dp" android:layout_height="8dp" android:layout_marginEnd="7dp" android:background="@drawable/dot" />
-                <TextView android:id="@+id/tracking" android:text="Starting the camera…" android:textColor="@color/chip_text" android:textSize="13sp" />
+                <TextView android:id="@+id/tracking" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Starting the camera…" android:textColor="@color/chip_text" android:textSize="13sp" />
             </LinearLayout>
             <LinearLayout android:id="@+id/target_chip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_margin="10dp" android:background="@drawable/chip_bg" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="12dp" android:paddingTop="6dp" android:paddingEnd="12dp" android:paddingBottom="6dp" android:visibility="gone">
-                <TextView android:text="Next " android:textColor="#CCFFFFFF" android:textSize="13sp" />
-                <TextView android:id="@+id/waypoint_id" android:text="—" android:textColor="@color/chip_text" android:textSize="16sp" android:textStyle="bold" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Next " android:textColor="#CCFFFFFF" android:textSize="13sp" />
+                <TextView android:id="@+id/waypoint_id" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="@color/chip_text" android:textSize="16sp" android:textStyle="bold" />
             </LinearLayout>
             <TextView android:id="@+id/coordinates" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|start" android:layout_margin="10dp" android:background="@drawable/chip_bg" android:fontFamily="monospace" android:paddingStart="10dp" android:paddingTop="5dp" android:paddingEnd="10dp" android:paddingBottom="5dp" android:text="X 0.00  Y 0.00  Z 0.00" android:textColor="#E6FFFFFF" android:textSize="12sp" />
         </FrameLayout>

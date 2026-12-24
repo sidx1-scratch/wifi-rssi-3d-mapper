@@ -21,7 +21,9 @@ are disabled with the reason printed underneath.
    Google Play to install *Google Play Services for AR* straight away. Confirm
    the window and come back; if it was dismissed, the card keeps **Try again**
    and the prompt repeats on the next launch. A phone that Google Play does not
-   offer ARCore to is told so instead of showing a black screen.
+   offer ARCore to is told so instead of showing a black screen, and a phone
+   with no app store at all is told that too, rather than waiting for a window
+   that will never open.
 3. **Find your position.** Move the phone slowly in a circle around the room
    until the reticle in the middle of the camera view lights up and the chip in
    the corner reads `Position locked`. While ARCore is struggling, the chip and
@@ -50,7 +52,17 @@ the progress count (`3 of 12 done`) and a plain guidance line such as
 `2.4 m forward · 3.0 m in total · Survey running`.
 
 Raw coordinates, the ARCore state name, the target coordinate, packet counts
-and the waypoint id field all sit behind **Show technical details**.
+and the waypoint id field all sit behind **Show technical details**, so the
+camera view keeps only the plain-language chips.
+
+### Running on an emulator
+
+A standard emulator image has no app store, so ARCore cannot be installed
+there and the card says exactly that — the app is meant for a real ARCore
+phone. If the emulator itself dies with a segmentation fault during boot, relaunch
+it with `-gpu host` instead of the default software renderer; SwiftShader
+(`-gpu swiftshader_indirect`) crashes on some hosts, while `-no-window -gpu host`
+boots headless in about 30 seconds on an Intel GPU.
 
 ## Building
 
