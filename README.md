@@ -115,15 +115,16 @@ python wifi_scanner.py plot --csv mydata.csv --out out.png
 
 The PNG has a 3D scatter, the signal-strength heat-map, a histogram per access point, signal versus time, a mean-RSSI bar chart per access point, and the access-point positions on a top-down map. The same function runs from **Export survey figure**.
 
-### If a session dies
+### Recovering data after a crash
 
-`wifi_map_autosave.csv` is the normal checkpoint. The recover command is only for a crash dump, when that file was never written:
-
-```bash
-python wifi_scanner.py recover path/to/dump --out wifi_map_recovered.csv
-```
-
-It keeps full `bssid,x,y,z,channel,rssi,timestamp` rows when they are still in the dump, otherwise ESP lines of the form `AP,bssid,channel,rssi`, otherwise a list of BSSIDs with the other columns empty. It does not scan Wi-Fi.
+The app checkpoints `wifi_map_autosave.csv` in its working directory after
+each completed waypoint in a mobile grid survey. Copy it somewhere safe before
+restarting the app; a later survey can overwrite it. This CSV is the best
+recovery source and does not need the `recover` command. It is a waypoint
+checkpoint, not a per-reading journal, so readings since the last completed
+waypoint can be lost. For all recovery options—including how to capture a
+crash dump, use `recover`, and understand what it can salvage—see the
+[data recovery guide](docs/data-recovery.md).
 
 ### Files
 
