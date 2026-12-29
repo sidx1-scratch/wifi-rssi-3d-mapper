@@ -1,4 +1,4 @@
-name: Deploy web flasher
+name: Deploy project website
 
 on:
   push:
@@ -22,9 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Stage flasher and release binaries
+      - name: Stage project website, flasher, and release binaries
         run: |
           mkdir -p site/web_flasher/assets
+          cp project_site/index.html site/index.html
+          cp wifi_rssi_visualization.png site/wifi_rssi_visualization.png
           cp web_flasher/index.html site/web_flasher/index.html
           curl -fL 'https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/latest/esp8266_scanner.bin' -o site/web_flasher/assets/esp8266_scanner.bin
           curl -fL 'https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/latest/esp32_scanner-merged.bin' -o site/web_flasher/assets/esp32_scanner-merged.bin

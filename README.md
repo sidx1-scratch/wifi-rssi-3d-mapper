@@ -8,6 +8,8 @@
 [![Python](https://img.shields.io/badge/Python-3.8+-green.svg)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)](#start-here)
 
+[Project website](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/) · [ESP web flasher](https://sidx1-scratch.github.io/wifi-rssi-3d-mapper/web_flasher/)
+
 <img src="wifi_rssi_visualization.png" alt="RSSI Visualization" width="800"/> 
 
 <img width="2683" height="2063" alt="wifi_map_recovered" src="https://github.com/user-attachments/assets/041308ca-11fe-42b6-8fa6-7de52aaa9e80" />
