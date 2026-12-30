@@ -326,7 +326,7 @@
       transition: transform .16s linear, border-color .45s ease, box-shadow .45s ease;
       will-change: transform;
     }
-    .story-card[data-stage="4"] { border-color: rgba(102, 226, 208, .42); box-shadow: 0 38px 110px rgba(14, 118, 113, .18), inset 0 1px rgba(255, 255, 255, .06); }
+    .story-card[data-stage="8"] { border-color: rgba(102, 226, 208, .42); box-shadow: 0 38px 110px rgba(14, 118, 113, .18), inset 0 1px rgba(255, 255, 255, .06); }
     .story-card-top, .story-card-bottom {
       display: flex;
       align-items: center;
@@ -364,10 +364,11 @@
       stroke-linejoin: round;
       filter: drop-shadow(0 0 5px rgba(112, 228, 206, .42));
     }
-    .story-point { fill: #112638; stroke: rgba(149, 175, 194, .52); stroke-width: 1.5; transition: fill .35s ease, stroke .35s ease, filter .35s ease, transform .35s ease; transform-box: fill-box; transform-origin: center; }
+    .story-point { fill: #112638; stroke: rgba(149, 175, 194, .52); stroke-width: 1.5; opacity: 0; transition: fill .35s ease, stroke .35s ease, filter .35s ease, transform .35s ease, opacity .35s ease; transform-box: fill-box; transform-origin: center; }
+    .story-point.is-planned { fill: #72a8ff; stroke: #d8e5ff; opacity: .9; }
     .story-point.is-visited { fill: #9af3d9; stroke: #fff; filter: drop-shadow(0 0 6px rgba(120, 255, 218, .72)); transform: scale(1.35); }
-    .story-ap { fill: #ffbb80; stroke: rgba(255, 255, 255, .84); stroke-width: 1.5; filter: drop-shadow(0 0 6px rgba(255, 174, 112, .6)); }
-    .story-ap-ring { fill: none; stroke: rgba(255, 187, 128, .6); stroke-width: 1.2; transform-box: fill-box; transform-origin: center; animation: ap-ping 2.8s ease-out infinite; }
+    .story-ap { fill: #ffbb80; stroke: rgba(255, 255, 255, .84); stroke-width: 1.5; filter: drop-shadow(0 0 6px rgba(255, 174, 112, .6)); opacity: 0; transition: opacity .45s ease; }
+    .story-ap-ring { fill: none; stroke: rgba(255, 187, 128, .6); stroke-width: 1.2; opacity: 0; transform-box: fill-box; transform-origin: center; transition: opacity .45s ease; }
     .story-axis-label { fill: #8da2b5; font: 10px system-ui, sans-serif; }
     .story-data-card {
       position: absolute;
@@ -392,8 +393,17 @@
     .story-step-meter { display: inline-flex; align-items: center; gap: 7px; }
     .story-step-track { width: 90px; height: 3px; overflow: hidden; border-radius: 4px; background: rgba(158, 180, 200, .18); }
     .story-step-track i { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--cyan), var(--blue)); transition: width .35s ease; }
-    .story-card[data-stage="3"] .story-heat, .story-card[data-stage="4"] .story-heat { opacity: .9; }
-    .story-card[data-stage="4"] .story-data-card { opacity: 1; transform: translateY(0); }
+    .story-card[data-stage="4"] .story-ap, .story-card[data-stage="4"] .story-ap-ring,
+    .story-card[data-stage="5"] .story-ap, .story-card[data-stage="5"] .story-ap-ring,
+    .story-card[data-stage="6"] .story-ap, .story-card[data-stage="6"] .story-ap-ring,
+    .story-card[data-stage="7"] .story-ap, .story-card[data-stage="7"] .story-ap-ring,
+    .story-card[data-stage="8"] .story-ap, .story-card[data-stage="8"] .story-ap-ring { opacity: 1; }
+    .story-card[data-stage="4"] .story-ap-ring, .story-card[data-stage="5"] .story-ap-ring,
+    .story-card[data-stage="6"] .story-ap-ring, .story-card[data-stage="7"] .story-ap-ring,
+    .story-card[data-stage="8"] .story-ap-ring { animation: ap-ping 2.8s ease-out infinite; }
+    .story-card[data-stage="5"] .story-heat { opacity: .35; }
+    .story-card[data-stage="6"] .story-heat, .story-card[data-stage="7"] .story-heat, .story-card[data-stage="8"] .story-heat { opacity: .9; }
+    .story-card[data-stage="7"] .story-data-card, .story-card[data-stage="8"] .story-data-card { opacity: 1; transform: translateY(0); }
 
     section { padding: 112px 0; }
     .section-head { max-width: 630px; margin-bottom: 43px; }
@@ -546,6 +556,7 @@
     .motion-ready [data-reveal][data-delay="2"] { transition-delay: .2s; }
     @keyframes breathe { from { transform: translate3d(0, 0, 0) scale(.92); opacity: .6; } to { transform: translate3d(-26px, 20px, 0) scale(1.08); opacity: 1; } }
     @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+    @keyframes ap-ping { 0% { transform: scale(.55); opacity: .8; } 70%, 100% { transform: scale(1.5); opacity: 0; } }
 
     @media (max-width: 900px) {
       .hero { min-height: unset; padding-top: 145px; }
@@ -695,9 +706,9 @@
     <section class="story-section" id="journey">
       <div class="wrap">
         <div class="section-head" data-reveal>
-          <div class="eyebrow">The survey, as it unfolds</div>
-          <h2>Walk the room.<br>Watch the signal <em>take shape.</em></h2>
-          <p>Keep scrolling to follow a Wi-Fi survey from the first position mark to a finished coverage map.</p>
+          <div class="eyebrow">An eight-scene survey journey</div>
+          <h2>From empty room<br>to <em>signal map.</em></h2>
+          <p>Keep scrolling. The survey card follows one Wi-Fi scan through eight scenes, from the first room coordinate to an export-ready 3D map.</p>
         </div>
         <div class="story-layout" id="story">
           <div class="story-stage">
@@ -709,7 +720,7 @@
               <div class="story-viewport">
                 <svg class="story-map" viewBox="0 0 600 340" role="img" aria-labelledby="story-map-title story-map-desc">
                   <title id="story-map-title">A Wi-Fi survey taking shape as you walk through a room</title>
-                  <desc id="story-map-desc">A room map adds survey positions, a path, Wi-Fi coverage, and signal readings as the page scrolls.</desc>
+                  <desc id="story-map-desc">A room map adds a waypoint plan, a walking route, access points, signal coverage, and exports as the page scrolls.</desc>
                   <defs>
                     <radialGradient id="story-heat-gradient">
                       <stop offset="0" stop-color="#7be5c7" stop-opacity=".62"/>
@@ -753,36 +764,56 @@
                 <div class="story-data-card" aria-hidden="true">
                   <div><span>Access points</span><strong>12 found</strong></div>
                   <div><span>Readings</span><strong>2,900+</strong></div>
-                  <div><span>Coverage</span><strong>Mapped in 3D</strong></div>
+                  <div><span>Filters</span><strong>AP + floor</strong></div>
                   <div><span>Export</span><strong>CSV + PNG</strong></div>
                 </div>
               </div>
               <div class="story-card-bottom">
                 <span id="story-position-count">0 / 10 positions marked</span>
-                <span class="story-step-meter"><span id="story-step-label">01 / 04</span><span class="story-step-track"><i id="story-step-fill"></i></span></span>
+                <span class="story-step-meter"><span id="story-step-label">01 / 08</span><span class="story-step-track"><i id="story-step-fill"></i></span></span>
               </div>
             </div>
           </div>
           <div class="story-beats">
             <article class="story-beat is-active" data-story-step="1">
-              <span class="story-beat-index">01 — Set your origin</span>
-              <h3>Start with one point in the room.</h3>
+              <span class="story-beat-index">01 — Choose a starting point</span>
+              <h3>Give the room a reference point.</h3>
               <p>Pick a corner as (0, 0, 0). The desktop app listens to your computer’s Wi-Fi adapter, so there’s no extra hardware to set up first.</p>
             </article>
             <article class="story-beat" data-story-step="2">
-              <span class="story-beat-index">02 — Walk and mark</span>
-              <h3>Each stop becomes a signal sample.</h3>
-              <p>Move through the room and mark each position. The survey traces your route while it records nearby access points and their RSSI.</p>
+              <span class="story-beat-index">02 — Plan the survey</span>
+              <h3>Lay out the points you’ll visit.</h3>
+              <p>Generate a room grid or choose positions manually. Waypoints turn an open room into a clear survey plan.</p>
             </article>
             <article class="story-beat" data-story-step="3">
-              <span class="story-beat-index">03 — Build the map</span>
-              <h3>Separate readings become a coverage field.</h3>
-              <p>The 3D view interpolates between measured samples, helping you spot stronger and weaker signal areas across the space.</p>
+              <span class="story-beat-index">03 — Start the walk</span>
+              <h3>Follow the route, one point at a time.</h3>
+              <p>Move to each coordinate and mark your position. An optional Android companion can track the walk and send positions to the desktop app.</p>
             </article>
             <article class="story-beat" data-story-step="4">
-              <span class="story-beat-index">04 — Explore and share</span>
-              <h3>Leave with data you can use.</h3>
-              <p>Filter by access point or floor, explore the 3D map, then export the readings to CSV or the six-panel survey figure to PNG.</p>
+              <span class="story-beat-index">04 — Collect signal sweeps</span>
+              <h3>Every stop gathers nearby Wi-Fi.</h3>
+              <p>Record repeated signal sweeps at each position. The app keeps readings with their coordinates, timestamp, channel, and signal strength.</p>
+            </article>
+            <article class="story-beat" data-story-step="5">
+              <span class="story-beat-index">05 — Compare access points</span>
+              <h3>See which networks reach each spot.</h3>
+              <p>Readings from nearby access points reveal how signal strength varies around the room — including where it starts to fade.</p>
+            </article>
+            <article class="story-beat" data-story-step="6">
+              <span class="story-beat-index">06 — Build the coverage field</span>
+              <h3>Measured points become a 3D map.</h3>
+              <p>The live view interpolates between samples, building a coverage surface you can rotate and inspect across the room.</p>
+            </article>
+            <article class="story-beat" data-story-step="7">
+              <span class="story-beat-index">07 — Explore the results</span>
+              <h3>Filter the map to answer a question.</h3>
+              <p>Focus on one access point or floor, compare readings, and explore the six-panel figure’s maps, distributions, and signal trends.</p>
+            </article>
+            <article class="story-beat" data-story-step="8">
+              <span class="story-beat-index">08 — Export and share</span>
+              <h3>Take the survey with you.</h3>
+              <p>Export the readings and summaries to CSV, or save the full survey figure as a PNG to share or revisit later.</p>
             </article>
           </div>
         </div>
@@ -894,7 +925,16 @@
     const storyRoute = document.querySelector("#story-route");
     const storyPoints = [...document.querySelectorAll(".story-point")];
     const storyBeats = [...document.querySelectorAll(".story-beat")];
-    const storyStageNames = ["Choose a starting point", "Walking the survey route", "Building the coverage field", "Your map is ready to explore"];
+    const storyStageNames = [
+      "Place a room origin",
+      "Planning survey waypoints",
+      "Walking to the next point",
+      "Collecting signal sweeps",
+      "Comparing access-point readings",
+      "Building the 3D coverage map",
+      "Filtering and exploring",
+      "Exporting the finished survey",
+    ];
     const storyRouteLength = storyRoute?.getTotalLength() ?? 0;
     const updateProgress = () => {
       const range = document.documentElement.scrollHeight - window.innerHeight;
@@ -902,12 +942,8 @@
     };
     const updateStory = () => {
       if (!story || !storyCard || !storyRoute) return;
-      const travel = Math.max(story.offsetHeight - window.innerHeight * .45, 1);
-      const progressThroughStory = Math.max(0, Math.min(1,
-        (window.scrollY + window.innerHeight * .48 - story.offsetTop) / travel
-      ));
       const viewportCenter = window.innerHeight * .5;
-      let activeStage = Math.min(4, Math.floor(progressThroughStory * 4) + 1);
+      let activeStage = 1;
       let closestBeat = Infinity;
       storyBeats.forEach((beat, index) => {
         const rect = beat.getBoundingClientRect();
@@ -917,24 +953,34 @@
           activeStage = index + 1;
         }
       });
+      const activeBeatRect = storyBeats[activeStage - 1].getBoundingClientRect();
+      const beatProgress = Math.max(0, Math.min(1,
+        (viewportCenter - activeBeatRect.top) / Math.max(activeBeatRect.height, 1)
+      ));
+      const storyProgress = (activeStage - 1 + beatProgress) / storyBeats.length;
       const walkProgress = reducedMotion
-        ? (activeStage < 2 ? 0 : activeStage === 2 ? .42 : 1)
-        : Math.max(0, Math.min(1, (progressThroughStory - .06) / .57));
+        ? (activeStage < 3 ? 0 : activeStage === 3 ? .18 : activeStage === 4 ? .54 : activeStage === 5 ? .88 : 1)
+        : Math.max(0, Math.min(1, (storyProgress - .25) / .35));
       const visitedCount = Math.round(walkProgress * storyPoints.length);
 
       storyCard.dataset.stage = String(activeStage);
-      storyCard.style.setProperty("--story-tilt", `${(1 - progressThroughStory) * 5}deg`);
-      storyCard.style.setProperty("--story-turn", `${(progressThroughStory - .5) * 6}deg`);
-      storyCard.style.setProperty("--story-lift", `${-Math.sin(progressThroughStory * Math.PI) * 13}px`);
-      storyCard.style.setProperty("--story-scale", `${.95 + progressThroughStory * .05}`);
+      storyCard.style.setProperty("--story-tilt", `${(1 - storyProgress) * 5}deg`);
+      storyCard.style.setProperty("--story-turn", `${(storyProgress - .5) * 6}deg`);
+      storyCard.style.setProperty("--story-lift", `${-Math.sin(storyProgress * Math.PI) * 13}px`);
+      storyCard.style.setProperty("--story-scale", `${.95 + storyProgress * .05}`);
       storyRoute.style.strokeDasharray = String(storyRouteLength);
       storyRoute.style.strokeDashoffset = String(storyRouteLength * (1 - walkProgress));
-      storyPoints.forEach((point, index) => point.classList.toggle("is-visited", index < visitedCount));
+      storyPoints.forEach((point, index) => {
+        point.classList.toggle("is-planned", activeStage >= 2);
+        point.classList.toggle("is-visited", index < visitedCount);
+      });
       storyBeats.forEach((beat, index) => beat.classList.toggle("is-active", index + 1 === activeStage));
       document.querySelector("#story-live").textContent = storyStageNames[activeStage - 1];
-      document.querySelector("#story-position-count").textContent = `${visitedCount} / ${storyPoints.length} positions marked`;
-      document.querySelector("#story-step-label").textContent = `${String(activeStage).padStart(2, "0")} / 04`;
-      document.querySelector("#story-step-fill").style.width = `${progressThroughStory * 100}%`;
+      document.querySelector("#story-position-count").textContent = activeStage === 2
+        ? `${storyPoints.length} waypoints planned`
+        : `${visitedCount} / ${storyPoints.length} positions marked`;
+      document.querySelector("#story-step-label").textContent = `${String(activeStage).padStart(2, "0")} / 08`;
+      document.querySelector("#story-step-fill").style.width = `${storyProgress * 100}%`;
     };
 
     document.querySelector("#year").textContent = new Date().getFullYear();
