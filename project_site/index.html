@@ -351,6 +351,33 @@
       background-size: 30px 30px, 30px 30px, auto;
     }
     .story-map { display: block; width: 100%; height: auto; min-height: 300px; }
+    .story-real-result {
+      position: absolute;
+      z-index: 1;
+      inset: 0;
+      display: grid;
+      grid-template-rows: minmax(0, 1fr);
+      place-items: center;
+      overflow: hidden;
+      margin: 0;
+      padding: 9px;
+      background: rgba(5, 13, 23, .96);
+      opacity: 0;
+      transform: scale(.96);
+      transition: opacity .65s ease, transform .65s cubic-bezier(.2,.75,.25,1);
+      pointer-events: none;
+    }
+    .story-real-result img {
+      position: absolute;
+      inset: 9px;
+      width: calc(100% - 18px);
+      height: calc(100% - 18px);
+      min-width: 0;
+      min-height: 0;
+      object-fit: contain;
+      border-radius: 5px;
+      background: #fff;
+    }
     .story-grid-line { stroke: rgba(128, 174, 195, .22); stroke-width: 1; }
     .story-room { fill: rgba(14, 35, 49, .62); stroke: rgba(141, 189, 207, .7); stroke-width: 1.5; }
     .story-room-detail { fill: none; stroke: rgba(141, 189, 207, .22); stroke-width: 1; }
@@ -403,7 +430,8 @@
     .story-card[data-stage="8"] .story-ap-ring { animation: ap-ping 2.8s ease-out infinite; }
     .story-card[data-stage="5"] .story-heat { opacity: .35; }
     .story-card[data-stage="6"] .story-heat, .story-card[data-stage="7"] .story-heat, .story-card[data-stage="8"] .story-heat { opacity: .9; }
-    .story-card[data-stage="7"] .story-data-card, .story-card[data-stage="8"] .story-data-card { opacity: 1; transform: translateY(0); }
+    .story-card[data-stage="7"] .story-map, .story-card[data-stage="8"] .story-map { opacity: 0; }
+    .story-card[data-stage="7"] .story-real-result, .story-card[data-stage="8"] .story-real-result { opacity: 1; transform: scale(1); }
 
     section { padding: 112px 0; }
     .section-head { max-width: 630px; margin-bottom: 43px; }
@@ -761,6 +789,9 @@
                     <text class="story-axis-label" x="93" y="281">−95 dBm</text>
                   </g>
                 </svg>
+                <figure class="story-real-result">
+                  <img src="./assets/wifi_map_recovered.png" alt="Real Wi-Fi survey output: 3D RSSI samples, a top-down room map, signal distributions, and RSSI over time" loading="lazy" decoding="async">
+                </figure>
                 <div class="story-data-card" aria-hidden="true">
                   <div><span>Access points</span><strong>12 found</strong></div>
                   <div><span>Readings</span><strong>2,900+</strong></div>
@@ -932,8 +963,8 @@
       "Collecting signal sweeps",
       "Comparing access-point readings",
       "Building the 3D coverage map",
-      "Filtering and exploring",
-      "Exporting the finished survey",
+      "Real survey results · 12 access points",
+      "Export-ready survey · CSV + PNG",
     ];
     const storyRouteLength = storyRoute?.getTotalLength() ?? 0;
     const updateProgress = () => {
@@ -978,7 +1009,11 @@
       document.querySelector("#story-live").textContent = storyStageNames[activeStage - 1];
       document.querySelector("#story-position-count").textContent = activeStage === 2
         ? `${storyPoints.length} waypoints planned`
-        : `${visitedCount} / ${storyPoints.length} positions marked`;
+        : activeStage === 7
+          ? "Real survey · 12 access points"
+          : activeStage === 8
+            ? "2,900+ readings · CSV + PNG"
+            : `${visitedCount} / ${storyPoints.length} positions marked`;
       document.querySelector("#story-step-label").textContent = `${String(activeStage).padStart(2, "0")} / 08`;
       document.querySelector("#story-step-fill").style.width = `${storyProgress * 100}%`;
     };

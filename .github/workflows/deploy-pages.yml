@@ -24,8 +24,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Stage project website, flasher, and release binaries
         run: |
-          mkdir -p site/web_flasher/assets
+          mkdir -p site/assets site/web_flasher/assets
           cp project_site/index.html site/index.html
+          cp project_site/assets/wifi_map_recovered.png site/assets/wifi_map_recovered.png
           cp wifi_rssi_visualization.png site/wifi_rssi_visualization.png
           cp web_flasher/index.html site/web_flasher/index.html
           curl -fL 'https://github.com/sidx1-scratch/wifi-rssi-3d-mapper/releases/download/latest/esp8266_scanner.bin' -o site/web_flasher/assets/esp8266_scanner.bin
